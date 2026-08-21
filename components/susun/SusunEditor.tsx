@@ -5,6 +5,7 @@ import { StageCard } from "./StageCard";
 
 type Props = {
   flow: Flow;
+  activeEditorsByStageId?: Record<string, { name: string; color: string }>;
   onAddStage: (name: string) => void;
   onRenameStage: (stageId: string, name: string) => void;
   onRemoveStage: (stageId: string) => void;
@@ -17,6 +18,7 @@ type Props = {
 /** Editor bergaya roadmap vertikal — PRD §6.3. Semua penyuntingan terjadi di sini. */
 export function SusunEditor({
   flow,
+  activeEditorsByStageId,
   onAddStage,
   onRenameStage,
   onRemoveStage,
@@ -52,6 +54,7 @@ export function SusunEditor({
             stage={stage}
             index={index}
             total={flow.stages.length}
+            activeEditor={activeEditorsByStageId?.[stage.id]}
             onRename={(name) => onRenameStage(stage.id, name)}
             onRemove={() => onRemoveStage(stage.id)}
             onMove={(direction) => onMoveStage(stage.id, direction)}

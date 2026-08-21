@@ -1,10 +1,14 @@
-import { useState, type ReactNode } from "react";
+"use client";
+
+import { useMemo, useState, type ReactNode } from "react";
 import type { Flow, FlowTab, Item } from "@/lib/types";
 import { IconButton } from "@/components/ui/IconButton";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { ArrowLeft, Check, List, Pencil, Route, Share, Trash } from "@/components/ui/icons";
 import { PetaCanvas } from "@/components/peta/PetaCanvas";
 import { SusunEditor } from "@/components/susun/SusunEditor";
+import { usePresence } from "@/hooks/use-presence";
+import { CollaboratorStack } from "./CollaboratorStack";
 
 type TabButtonProps = {
   isActive: boolean;
@@ -33,6 +37,7 @@ function TabButton({ isActive, onClick, icon, children }: TabButtonProps) {
 type Props = {
   flow: Flow;
   tab: FlowTab;
+  editingTarget?: string;
   onTabChange: (tab: FlowTab) => void;
   onBack: () => void;
   onEditFlow: () => void;
@@ -49,6 +54,7 @@ type Props = {
 export function FlowView({
   flow,
   tab,
+  editingTarget,
   onTabChange,
   onBack,
   onEditFlow,
@@ -63,9 +69,26 @@ export function FlowView({
 }: Props) {
   const [copied, setCopied] = useState(false);
 
+  const flowId = flow.id || flow._id || "";
+  const {
+    collaborators,
+    otherCollaborators,
+    myProfile,
+    updateMyProfile,
+  } = usePresence(flowId, tab, editingTarget);
+
+  const activeEditorsByStageId = useMemo(() => {
+    const map: Record<string, { name: string; color: string }> = {};
+    for (const c of otherCollaborators) {
+      if (c.editingTarget) {
+        map[c.editingTarget] = { name: c.name, color: c.color };
+      }
+    }
+    return map;
+  }, [otherCollaborators]);
+
   const handleShare = async () => {
     if (typeof window === "undefined") return;
-    const flowId = flow.id || flow._id;
     const url = `${window.location.origin}/f/${flowId}`;
     try {
       if (navigator.clipboard) {
@@ -80,6 +103,11 @@ export function FlowView({
 
   const actions = (
     <>
+      <CollaboratorStack
+        collaborators={collaborators}
+        myProfile={myProfile}
+        onUpdateProfile={updateMyProfile}
+      />
       <button
         type="button"
         onClick={handleShare}
@@ -114,7 +142,7 @@ export function FlowView({
                 <p className="t-meta truncate text-muted">Tujuan: {flow.tujuan}</p>
               )}
             </div>
-            <div className="flex items-center gap-0.5 sm:hidden">{actions}</div>
+            <div className="flex items-center gap-1 sm:hidden">{actions}</div>
           </div>
 
           <div className="px-[7px] sm:hidden">
@@ -143,7 +171,7 @@ export function FlowView({
             </TabButton>
           </div>
 
-          <div className="hidden items-center gap-0.5 sm:flex sm:flex-1 sm:justify-end">
+          <div className="hidden items-center gap-1.5 sm:flex sm:flex-1 sm:justify-end">
             {actions}
           </div>
         </div>
@@ -169,6 +197,7 @@ export function FlowView({
       ) : (
         <SusunEditor
           flow={flow}
+          activeEditorsByStageId={activeEditorsByStageId}
           onAddStage={onAddStage}
           onRenameStage={onRenameStage}
           onRemoveStage={onRemoveStage}

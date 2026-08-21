@@ -9,6 +9,7 @@ type Props = {
   stage: Stage;
   index: number;
   total: number;
+  activeEditor?: { name: string; color: string };
   onRename: (name: string) => void;
   onRemove: () => void;
   onMove: (direction: -1 | 1) => void;
@@ -24,6 +25,7 @@ export function StageCard({
   stage,
   index,
   total,
+  activeEditor,
   onRename,
   onRemove,
   onMove,
@@ -67,7 +69,19 @@ export function StageCard({
             </span>
 
             {draftName === null ? (
-              <h3 className="t-tahap truncate text-ink">{stage.name}</h3>
+              <div className="flex items-center gap-2 min-w-0">
+                <h3 className="t-tahap truncate text-ink">{stage.name}</h3>
+                {activeEditor && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium text-white shrink-0 animate-pulse"
+                    style={{ backgroundColor: activeEditor.color }}
+                    title={`${activeEditor.name} sedang menyunting tahap ini`}
+                  >
+                    <span className="size-1 rounded-full bg-white" />
+                    {activeEditor.name}
+                  </span>
+                )}
+              </div>
             ) : (
               <form
                 className="min-w-0 flex-1"

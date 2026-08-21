@@ -124,6 +124,7 @@ export function AlurApp({ initialFlowId = null }: Props) {
         <FlowView
           flow={current}
           tab={tab}
+          editingTarget={dialog.kind === "ubah-isi" ? dialog.stageId : undefined}
           onTabChange={setTab}
           onBack={handleBackToDashboard}
           onEditFlow={() => {
