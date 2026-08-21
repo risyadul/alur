@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Fraunces, Instrument_Sans } from "next/font/google";
+import { ConvexClientProvider } from "./ConvexClientProvider";
 import "./globals.css";
 
 // PRD §8 — Fraunces (serif lembut, opsz variabel) untuk judul; Instrument Sans untuk teks & UI.
@@ -34,7 +35,9 @@ export default function RootLayout({
       lang="id"
       className={`${fraunces.variable} ${instrumentSans.variable} h-full`}
     >
-      <body className="flex min-h-full flex-col">{children}</body>
+      <body className="flex min-h-full flex-col">
+        <ConvexClientProvider>{children}</ConvexClientProvider>
+      </body>
     </html>
   );
 }

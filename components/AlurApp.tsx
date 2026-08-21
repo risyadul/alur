@@ -1,28 +1,14 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import type { FlowTab, Item } from "@/lib/types";
-import { useFlows } from "@/hooks/use-flows";
-import {
-  addFlow,
-  addItem,
-  addStage,
-  createFlow,
-  moveStage,
-  removeFlow,
-  removeItem,
-  removeStage,
-  renameStage,
-  toggleItemDone,
-  updateFlow,
-  updateItem,
-} from "@/lib/flow-ops";
+import { useFlowsConvex } from "@/hooks/use-flows-convex";
 import { Dashboard } from "./dashboard/Dashboard";
 import { FlowView } from "./flow/FlowView";
 import { Button } from "./ui/Button";
 import { Field } from "./ui/Field";
 import { Sheet } from "./ui/Sheet";
-import { StorageNote } from "./ui/StorageNote";
 import { Trash } from "./ui/icons";
 
 type Dialog =
@@ -34,64 +20,96 @@ type Dialog =
 
 const CLOSED: Dialog = { kind: "none" };
 
-/**
- * Batas client untuk seluruh aplikasi. State inti mengikuti PRD §14:
- * flows, view (dash/flow), currentId, tab, dan status modal.
- */
-export function AlurApp() {
-  const { data, isLoaded, storageStatus, update } = useFlows();
+interface Props {
+  initialFlowId?: string | null;
+}
 
-  const [currentId, setCurrentId] = useState<string | null>(null);
+/**
+ * Batas client untuk seluruh aplikasi.
+ * Terhubung ke backend reaktif Convex untuk kolaborasi real-time.
+ */
+export function AlurApp({ initialFlowId = null }: Props) {
+  const router = useRouter();
+  const {
+    flows,
+    isLoaded,
+    createFlow,
+    updateFlow,
+    removeFlow,
+    addStage,
+    renameStage,
+    removeStage,
+    moveStage,
+    addItem,
+    toggleItemDone,
+    updateItem,
+    removeItem,
+  } = useFlowsConvex();
+
+  const [currentId, setCurrentId] = useState<string | null>(initialFlowId);
   const [tab, setTab] = useState<FlowTab>("peta");
   const [dialog, setDialog] = useState<Dialog>(CLOSED);
   const [flowDraft, setFlowDraft] = useState({ name: "", tujuan: "" });
   const [itemDraft, setItemDraft] = useState({ text: "", desc: "" });
 
-  // Alur yang dihapus otomatis mengembalikan tampilan ke dashboard.
   const current = useMemo(
-    () => data.flows.find((f) => f.id === currentId) ?? null,
-    [data.flows, currentId],
+    () => flows.find((f) => f.id === currentId || f._id === currentId) ?? null,
+    [flows, currentId],
   );
 
   const closeDialog = useCallback(() => setDialog(CLOSED), []);
 
-  const handleCreate = () => {
+  const handleCreate = async () => {
     const name = flowDraft.name.trim();
     if (!name) return;
-    const flow = createFlow(name, flowDraft.tujuan);
-    update((d) => addFlow(d, flow));
-    setCurrentId(flow.id);
-    // PRD §6.1 — setelah dibuat, langsung buka di tab Susun.
+    const newId = await createFlow(name, flowDraft.tujuan);
+    setCurrentId(newId);
     setTab("susun");
     closeDialog();
+    window.history.pushState(null, "", `/f/${newId}`);
   };
 
-  const handleUpdateFlow = () => {
+  const handleUpdateFlow = async () => {
     if (!current || !flowDraft.name.trim()) return;
-    update((d) => updateFlow(d, current.id, flowDraft));
+    const flowId = current.id || current._id || "";
+    await updateFlow(flowId, flowDraft);
     closeDialog();
   };
 
-  const handleDeleteFlow = () => {
+  const handleDeleteFlow = async () => {
     if (!current) return;
-    update((d) => removeFlow(d, current.id));
+    const flowId = current.id || current._id || "";
+    await removeFlow(flowId);
     setCurrentId(null);
     closeDialog();
+    router.push("/");
   };
 
-  const handleSaveItem = () => {
+  const handleSaveItem = async () => {
     if (dialog.kind !== "ubah-isi" || !current || !itemDraft.text.trim()) return;
-    update((d) => updateItem(d, current.id, dialog.stageId, dialog.item.id, itemDraft));
+    const flowId = current.id || current._id || "";
+    await updateItem(flowId, dialog.stageId, dialog.item.id, itemDraft);
     closeDialog();
   };
 
-  const handleRemoveItem = () => {
+  const handleRemoveItem = async () => {
     if (dialog.kind !== "ubah-isi" || !current) return;
-    update((d) => removeItem(d, current.id, dialog.stageId, dialog.item.id));
+    const flowId = current.id || current._id || "";
+    await removeItem(flowId, dialog.stageId, dialog.item.id);
     closeDialog();
   };
 
-  // Tahan render sampai localStorage terbaca — cegah kedip dashboard kosong.
+  const handleOpenFlow = (id: string) => {
+    setCurrentId(id);
+    setTab("peta");
+    window.history.pushState(null, "", `/f/${id}`);
+  };
+
+  const handleBackToDashboard = () => {
+    setCurrentId(null);
+    window.history.pushState(null, "", "/");
+  };
+
   if (!isLoaded) {
     return (
       <div className="flex min-h-dvh items-center justify-center">
@@ -107,23 +125,27 @@ export function AlurApp() {
           flow={current}
           tab={tab}
           onTabChange={setTab}
-          onBack={() => setCurrentId(null)}
+          onBack={handleBackToDashboard}
           onEditFlow={() => {
             setFlowDraft({ name: current.name, tujuan: current.tujuan });
             setDialog({ kind: "ubah-alur" });
           }}
           onDeleteFlow={() => setDialog({ kind: "hapus-alur" })}
-          onAddStage={(name) => update((d) => addStage(d, current.id, name))}
+          onAddStage={(name) => addStage(current.id || current._id || "", name)}
           onRenameStage={(stageId, name) =>
-            update((d) => renameStage(d, current.id, stageId, name))
+            renameStage(current.id || current._id || "", stageId, name)
           }
-          onRemoveStage={(stageId) => update((d) => removeStage(d, current.id, stageId))}
+          onRemoveStage={(stageId) =>
+            removeStage(current.id || current._id || "", stageId)
+          }
           onMoveStage={(stageId, direction) =>
-            update((d) => moveStage(d, current.id, stageId, direction))
+            moveStage(current.id || current._id || "", stageId, direction)
           }
-          onAddItem={(stageId, text) => update((d) => addItem(d, current.id, stageId, text))}
+          onAddItem={(stageId, text) =>
+            addItem(current.id || current._id || "", stageId, text)
+          }
           onToggleItemDone={(stageId, itemId) =>
-            update((d) => toggleItemDone(d, current.id, stageId, itemId))
+            toggleItemDone(current.id || current._id || "", stageId, itemId)
           }
           onEditItem={(stageId, item) => {
             setItemDraft({ text: item.text, desc: item.desc });
@@ -132,20 +154,14 @@ export function AlurApp() {
         />
       ) : (
         <Dashboard
-          flows={data.flows}
-          onOpenFlow={(id) => {
-            setCurrentId(id);
-            // PRD §6.1 — mengetuk kartu membuka alur, default ke tab Peta.
-            setTab("peta");
-          }}
+          flows={flows}
+          onOpenFlow={handleOpenFlow}
           onCreate={() => {
             setFlowDraft({ name: "", tujuan: "" });
             setDialog({ kind: "buat" });
           }}
         />
       )}
-
-      {storageStatus === "memory" && <StorageNote />}
 
       <Sheet isOpen={dialog.kind === "buat"} onClose={closeDialog} title="Buat alur">
         <Field

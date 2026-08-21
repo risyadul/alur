@@ -1,0 +1,252 @@
+import { mutation, query } from "./_generated/server";
+import { v } from "convex/values";
+
+function createId(): string {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+// ————— Queries —————
+
+export const list = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db.query("flows").order("desc").collect();
+  },
+});
+
+export const get = query({
+  args: { id: v.id("flows") },
+  handler: async (ctx, args) => {
+    return await ctx.db.get(args.id);
+  },
+});
+
+// ————— Flow Mutations —————
+
+export const create = mutation({
+  args: {
+    name: v.string(),
+    tujuan: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const name = args.name.trim();
+    if (!name) throw new Error("Nama alur tidak boleh kosong");
+    const id = await ctx.db.insert("flows", {
+      name,
+      tujuan: args.tujuan.trim(),
+      createdAt: Date.now(),
+      stages: [],
+    });
+    return id;
+  },
+});
+
+export const updateFlow = mutation({
+  args: {
+    id: v.id("flows"),
+    name: v.string(),
+    tujuan: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const flow = await ctx.db.get(args.id);
+    if (!flow) throw new Error("Alur tidak ditemukan");
+    const name = args.name.trim();
+    if (!name) throw new Error("Nama alur tidak boleh kosong");
+    await ctx.db.patch(args.id, {
+      name,
+      tujuan: args.tujuan.trim(),
+    });
+  },
+});
+
+export const removeFlow = mutation({
+  args: { id: v.id("flows") },
+  handler: async (ctx, args) => {
+    await ctx.db.delete(args.id);
+  },
+});
+
+// ————— Stage Mutations —————
+
+export const addStage = mutation({
+  args: {
+    flowId: v.id("flows"),
+    name: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const flow = await ctx.db.get(args.flowId);
+    if (!flow) throw new Error("Alur tidak ditemukan");
+    const name = args.name.trim();
+    if (!name) return;
+
+    const newStage = {
+      id: createId(),
+      name,
+      items: [],
+    };
+
+    await ctx.db.patch(args.flowId, {
+      stages: [...flow.stages, newStage],
+    });
+  },
+});
+
+export const renameStage = mutation({
+  args: {
+    flowId: v.id("flows"),
+    stageId: v.string(),
+    name: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const flow = await ctx.db.get(args.flowId);
+    if (!flow) throw new Error("Alur tidak ditemukan");
+    const name = args.name.trim();
+    if (!name) return;
+
+    const stages = flow.stages.map((s) =>
+      s.id === args.stageId ? { ...s, name } : s,
+    );
+
+    await ctx.db.patch(args.flowId, { stages });
+  },
+});
+
+export const removeStage = mutation({
+  args: {
+    flowId: v.id("flows"),
+    stageId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const flow = await ctx.db.get(args.flowId);
+    if (!flow) throw new Error("Alur tidak ditemukan");
+
+    const stages = flow.stages.filter((s) => s.id !== args.stageId);
+    await ctx.db.patch(args.flowId, { stages });
+  },
+});
+
+export const moveStage = mutation({
+  args: {
+    flowId: v.id("flows"),
+    stageId: v.string(),
+    direction: v.union(v.literal(-1), v.literal(1)),
+  },
+  handler: async (ctx, args) => {
+    const flow = await ctx.db.get(args.flowId);
+    if (!flow) throw new Error("Alur tidak ditemukan");
+
+    const from = flow.stages.findIndex((s) => s.id === args.stageId);
+    const to = from + args.direction;
+    if (from < 0 || to < 0 || to >= flow.stages.length) return;
+
+    const stages = [...flow.stages];
+    [stages[from], stages[to]] = [stages[to], stages[from]];
+
+    await ctx.db.patch(args.flowId, { stages });
+  },
+});
+
+// ————— Item Mutations —————
+
+export const addItem = mutation({
+  args: {
+    flowId: v.id("flows"),
+    stageId: v.string(),
+    text: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const flow = await ctx.db.get(args.flowId);
+    if (!flow) throw new Error("Alur tidak ditemukan");
+    const text = args.text.trim();
+    if (!text) return;
+
+    const newItem = {
+      id: createId(),
+      text,
+      desc: "",
+      done: false,
+    };
+
+    const stages = flow.stages.map((s) =>
+      s.id === args.stageId ? { ...s, items: [...s.items, newItem] } : s,
+    );
+
+    await ctx.db.patch(args.flowId, { stages });
+  },
+});
+
+export const toggleItemDone = mutation({
+  args: {
+    flowId: v.id("flows"),
+    stageId: v.string(),
+    itemId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const flow = await ctx.db.get(args.flowId);
+    if (!flow) throw new Error("Alur tidak ditemukan");
+
+    const stages = flow.stages.map((s) => {
+      if (s.id !== args.stageId) return s;
+      return {
+        ...s,
+        items: s.items.map((item) =>
+          item.id === args.itemId ? { ...item, done: !item.done } : item,
+        ),
+      };
+    });
+
+    await ctx.db.patch(args.flowId, { stages });
+  },
+});
+
+export const updateItem = mutation({
+  args: {
+    flowId: v.id("flows"),
+    stageId: v.string(),
+    itemId: v.string(),
+    text: v.string(),
+    desc: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const flow = await ctx.db.get(args.flowId);
+    if (!flow) throw new Error("Alur tidak ditemukan");
+    const text = args.text.trim();
+    if (!text) return;
+
+    const stages = flow.stages.map((s) => {
+      if (s.id !== args.stageId) return s;
+      return {
+        ...s,
+        items: s.items.map((item) =>
+          item.id === args.itemId
+            ? { ...item, text, desc: args.desc.trim() }
+            : item,
+        ),
+      };
+    });
+
+    await ctx.db.patch(args.flowId, { stages });
+  },
+});
+
+export const removeItem = mutation({
+  args: {
+    flowId: v.id("flows"),
+    stageId: v.string(),
+    itemId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const flow = await ctx.db.get(args.flowId);
+    if (!flow) throw new Error("Alur tidak ditemukan");
+
+    const stages = flow.stages.map((s) => {
+      if (s.id !== args.stageId) return s;
+      return {
+        ...s,
+        items: s.items.filter((item) => item.id !== args.itemId),
+      };
+    });
+
+    await ctx.db.patch(args.flowId, { stages });
+  },
+});

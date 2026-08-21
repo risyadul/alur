@@ -18,6 +18,7 @@ export interface Stage {
 
 export interface Flow {
   id: string;
+  _id?: string;
   name: string;
   /** Tujuan akhir (opsional). */
   tujuan: string;

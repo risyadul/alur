@@ -1,0 +1,189 @@
+"use client";
+
+import { useMemo } from "react";
+import { useMutation, useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import type { Flow } from "@/lib/types";
+import { useFlows as useLocalFlows } from "./use-flows";
+import {
+  addFlow,
+  addItem,
+  addStage,
+  moveStage,
+  removeFlow,
+  removeItem,
+  removeStage,
+  renameStage,
+  toggleItemDone,
+  updateFlow,
+  updateItem,
+} from "@/lib/flow-ops";
+
+const isConvexEnabled = Boolean(process.env.NEXT_PUBLIC_CONVEX_URL);
+
+/**
+ * Hook kolaborasi reaktif Alur.
+ * Bila Convex aktif (NEXT_PUBLIC_CONVEX_URL terisi), seluruh query dan mutasi berjalan
+ * secara real-time via WebSocket. Jika belum, fallback mulus ke local storage store.
+ */
+export function useFlowsConvex() {
+  const local = useLocalFlows();
+
+  // Query & Mutations dari Convex
+  const rawFlows = useQuery(api.flows.list);
+  const mutateCreate = useMutation(api.flows.create);
+  const mutateUpdateFlow = useMutation(api.flows.updateFlow);
+  const mutateRemoveFlow = useMutation(api.flows.removeFlow);
+  const mutateAddStage = useMutation(api.flows.addStage);
+  const mutateRenameStage = useMutation(api.flows.renameStage);
+  const mutateRemoveStage = useMutation(api.flows.removeStage);
+  const mutateMoveStage = useMutation(api.flows.moveStage);
+  const mutateAddItem = useMutation(api.flows.addItem);
+  const mutateToggleItemDone = useMutation(api.flows.toggleItemDone);
+  const mutateUpdateItem = useMutation(api.flows.updateItem);
+  const mutateRemoveItem = useMutation(api.flows.removeItem);
+
+  const flows: Flow[] = useMemo(() => {
+    if (!isConvexEnabled) return local.data.flows;
+    if (!rawFlows) return [];
+    return rawFlows.map((f) => ({
+      id: f._id,
+      _id: f._id,
+      name: f.name,
+      tujuan: f.tujuan,
+      createdAt: f.createdAt,
+      stages: f.stages,
+    }));
+  }, [rawFlows, local.data.flows]);
+
+  if (!isConvexEnabled) {
+    return {
+      flows: local.data.flows,
+      isLoaded: local.isLoaded,
+      isRealtime: false,
+      createFlow: async (name: string, tujuan: string): Promise<string> => {
+        const id = Math.random().toString(36).slice(2, 10);
+        local.update((d) =>
+          addFlow(d, {
+            id,
+            name: name.trim(),
+            tujuan: tujuan.trim(),
+            createdAt: Date.now(),
+            stages: [],
+          }),
+        );
+        return id;
+      },
+      updateFlow: async (flowId: string, patch: { name: string; tujuan: string }) => {
+        local.update((d) => updateFlow(d, flowId, patch));
+      },
+      removeFlow: async (flowId: string) => {
+        local.update((d) => removeFlow(d, flowId));
+      },
+      addStage: async (flowId: string, name: string) => {
+        local.update((d) => addStage(d, flowId, name));
+      },
+      renameStage: async (flowId: string, stageId: string, name: string) => {
+        local.update((d) => renameStage(d, flowId, stageId, name));
+      },
+      removeStage: async (flowId: string, stageId: string) => {
+        local.update((d) => removeStage(d, flowId, stageId));
+      },
+      moveStage: async (flowId: string, stageId: string, direction: -1 | 1) => {
+        local.update((d) => moveStage(d, flowId, stageId, direction));
+      },
+      addItem: async (flowId: string, stageId: string, text: string) => {
+        local.update((d) => addItem(d, flowId, stageId, text));
+      },
+      toggleItemDone: async (flowId: string, stageId: string, itemId: string) => {
+        local.update((d) => toggleItemDone(d, flowId, stageId, itemId));
+      },
+      updateItem: async (
+        flowId: string,
+        stageId: string,
+        itemId: string,
+        patch: { text: string; desc: string },
+      ) => {
+        local.update((d) => updateItem(d, flowId, stageId, itemId, patch));
+      },
+      removeItem: async (flowId: string, stageId: string, itemId: string) => {
+        local.update((d) => removeItem(d, flowId, stageId, itemId));
+      },
+    };
+  }
+
+  return {
+    flows,
+    isLoaded: rawFlows !== undefined,
+    isRealtime: true,
+    createFlow: async (name: string, tujuan: string): Promise<string> => {
+      const id = await mutateCreate({ name, tujuan });
+      return id;
+    },
+    updateFlow: async (flowId: string, patch: { name: string; tujuan: string }) => {
+      await mutateUpdateFlow({
+        id: flowId as Id<"flows">,
+        name: patch.name,
+        tujuan: patch.tujuan,
+      });
+    },
+    removeFlow: async (flowId: string) => {
+      await mutateRemoveFlow({ id: flowId as Id<"flows"> });
+    },
+    addStage: async (flowId: string, name: string) => {
+      await mutateAddStage({ flowId: flowId as Id<"flows">, name });
+    },
+    renameStage: async (flowId: string, stageId: string, name: string) => {
+      await mutateRenameStage({ flowId: flowId as Id<"flows">, stageId, name });
+    },
+    removeStage: async (flowId: string, stageId: string) => {
+      await mutateRemoveStage({ flowId: flowId as Id<"flows">, stageId });
+    },
+    moveStage: async (flowId: string, stageId: string, direction: -1 | 1) => {
+      await mutateMoveStage({ flowId: flowId as Id<"flows">, stageId, direction });
+    },
+    addItem: async (flowId: string, stageId: string, text: string) => {
+      await mutateAddItem({ flowId: flowId as Id<"flows">, stageId, text });
+    },
+    toggleItemDone: async (flowId: string, stageId: string, itemId: string) => {
+      await mutateToggleItemDone({ flowId: flowId as Id<"flows">, stageId, itemId });
+    },
+    updateItem: async (
+      flowId: string,
+      stageId: string,
+      itemId: string,
+      patch: { text: string; desc: string },
+    ) => {
+      await mutateUpdateItem({
+        flowId: flowId as Id<"flows">,
+        stageId,
+        itemId,
+        text: patch.text,
+        desc: patch.desc,
+      });
+    },
+    removeItem: async (flowId: string, stageId: string, itemId: string) => {
+      await mutateRemoveItem({ flowId: flowId as Id<"flows">, stageId, itemId });
+    },
+  };
+}
+
+/**
+ * Hook untuk memuat 1 alur secara real-time berdasarkan ID.
+ */
+export function useSingleFlowConvex(flowId: string | null) {
+  const { flows, isLoaded, isRealtime, ...actions } = useFlowsConvex();
+
+  const flow = useMemo(
+    () => flows.find((f) => f.id === flowId || f._id === flowId) ?? null,
+    [flows, flowId],
+  );
+
+  return {
+    flow,
+    isLoaded,
+    isRealtime,
+    ...actions,
+  };
+}

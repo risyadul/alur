@@ -1,8 +1,8 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Flow, FlowTab, Item } from "@/lib/types";
 import { IconButton } from "@/components/ui/IconButton";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
-import { ArrowLeft, List, Pencil, Route, Trash } from "@/components/ui/icons";
+import { ArrowLeft, Check, List, Pencil, Route, Share, Trash } from "@/components/ui/icons";
 import { PetaCanvas } from "@/components/peta/PetaCanvas";
 import { SusunEditor } from "@/components/susun/SusunEditor";
 
@@ -61,8 +61,34 @@ export function FlowView({
   onToggleItemDone,
   onEditItem,
 }: Props) {
+  const [copied, setCopied] = useState(false);
+
+  const handleShare = async () => {
+    if (typeof window === "undefined") return;
+    const flowId = flow.id || flow._id;
+    const url = `${window.location.origin}/f/${flowId}`;
+    try {
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(url);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      }
+    } catch {
+      // Fallback
+    }
+  };
+
   const actions = (
     <>
+      <button
+        type="button"
+        onClick={handleShare}
+        className="t-label inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-ink transition-colors hover:bg-paper"
+        title="Salin tautan kolaborasi"
+      >
+        {copied ? <Check className="text-green" /> : <Share />}
+        <span className="hidden sm:inline">{copied ? "Tautan disalin!" : "Bagikan"}</span>
+      </button>
       <IconButton label="Ubah alur" onClick={onEditFlow}>
         <Pencil />
       </IconButton>
