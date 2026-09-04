@@ -1,15 +1,19 @@
 import type { Flow } from "@/lib/types";
 import { Button } from "@/components/ui/Button";
+import type { LegacyFlow } from "@/lib/legacy-import";
 import { EmptyState } from "./EmptyState";
 import { FlowCard } from "./FlowCard";
+import { LegacyImportBanner } from "./LegacyImportBanner";
 
 type Props = {
   flows: Flow[];
   onOpenFlow: (flowId: string) => void;
   onCreate: () => void;
+  /** Terisi hanya saat backend Convex aktif — memicu ajakan impor data lama. */
+  onImportLegacy?: (flows: LegacyFlow[]) => Promise<number>;
 };
 
-export function Dashboard({ flows, onOpenFlow, onCreate }: Props) {
+export function Dashboard({ flows, onOpenFlow, onCreate, onImportLegacy }: Props) {
   const isEmpty = flows.length === 0;
 
   return (
@@ -18,6 +22,8 @@ export function Dashboard({ flows, onOpenFlow, onCreate }: Props) {
         <h1 className="t-wordmark text-ink">Alur</h1>
         <p className="t-meta text-muted">Peta proses interaktif</p>
       </header>
+
+      {onImportLegacy && <LegacyImportBanner onImport={onImportLegacy} />}
 
       {isEmpty ? (
         <EmptyState />

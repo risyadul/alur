@@ -5,6 +5,7 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { Flow } from "@/lib/types";
+import type { LegacyFlow } from "@/lib/legacy-import";
 import { useFlows as useLocalFlows } from "./use-flows";
 import {
   addFlow,
@@ -43,6 +44,7 @@ export function useFlowsConvex() {
   const mutateToggleItemDone = useMutation(api.flows.toggleItemDone);
   const mutateUpdateItem = useMutation(api.flows.updateItem);
   const mutateRemoveItem = useMutation(api.flows.removeItem);
+  const mutateImportFlows = useMutation(api.flows.importFlows);
 
   const flows: Flow[] = useMemo(() => {
     if (!isConvexEnabled) return local.data.flows;
@@ -110,6 +112,8 @@ export function useFlowsConvex() {
       removeItem: async (flowId: string, stageId: string, itemId: string) => {
         local.update((d) => removeItem(d, flowId, stageId, itemId));
       },
+      // Mode lokal: data memang sudah di perangkat ini, tak ada yang perlu diimpor.
+      importFlows: async (): Promise<number> => 0,
     };
   }
 
@@ -165,6 +169,11 @@ export function useFlowsConvex() {
     },
     removeItem: async (flowId: string, stageId: string, itemId: string) => {
       await mutateRemoveItem({ flowId: flowId as Id<"flows">, stageId, itemId });
+    },
+    /** Memindahkan alur lama dari localStorage ke Convex; mengembalikan jumlah yang masuk. */
+    importFlows: async (flows: LegacyFlow[]): Promise<number> => {
+      if (flows.length === 0) return 0;
+      return await mutateImportFlows({ flows });
     },
   };
 }

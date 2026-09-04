@@ -1,5 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
+import { stageValidator } from "./schema";
 
 function createId(): string {
   return Math.random().toString(36).slice(2, 10);
@@ -248,5 +249,47 @@ export const removeItem = mutation({
     });
 
     await ctx.db.patch(args.flowId, { stages });
+  },
+});
+
+// ————— Impor data lama (localStorage → Convex) —————
+
+const legacyFlowValidator = v.object({
+  name: v.string(),
+  tujuan: v.string(),
+  createdAt: v.number(),
+  stages: v.array(stageValidator),
+});
+
+/**
+ * Memindahkan alur dari penyimpanan perangkat (versi sebelum Convex) ke database.
+ * Idempoten: alur dengan nama + createdAt yang sama dianggap sudah diimpor dan dilewati,
+ * sehingga aman diklik dua kali atau dijalankan dari beberapa perangkat.
+ * Mengembalikan jumlah alur yang benar-benar ditambahkan.
+ */
+export const importFlows = mutation({
+  args: { flows: v.array(legacyFlowValidator) },
+  returns: v.number(),
+  handler: async (ctx, args) => {
+    const existing = await ctx.db.query("flows").collect();
+    const seen = new Set(existing.map((f) => `${f.name} ${f.createdAt}`));
+
+    let inserted = 0;
+    for (const flow of args.flows) {
+      const name = flow.name.trim();
+      if (!name) continue;
+      const key = `${name} ${flow.createdAt}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      await ctx.db.insert("flows", {
+        name,
+        tujuan: flow.tujuan.trim(),
+        createdAt: flow.createdAt,
+        stages: flow.stages,
+      });
+      inserted += 1;
+    }
+    return inserted;
   },
 });

@@ -33,6 +33,7 @@ export function AlurApp({ initialFlowId = null }: Props) {
   const {
     flows,
     isLoaded,
+    isRealtime,
     createFlow,
     updateFlow,
     removeFlow,
@@ -44,6 +45,7 @@ export function AlurApp({ initialFlowId = null }: Props) {
     toggleItemDone,
     updateItem,
     removeItem,
+    importFlows,
   } = useFlowsConvex();
 
   const [currentId, setCurrentId] = useState<string | null>(initialFlowId);
@@ -157,6 +159,7 @@ export function AlurApp({ initialFlowId = null }: Props) {
         <Dashboard
           flows={flows}
           onOpenFlow={handleOpenFlow}
+          onImportLegacy={isRealtime ? importFlows : undefined}
           onCreate={() => {
             setFlowDraft({ name: "", tujuan: "" });
             setDialog({ kind: "buat" });
