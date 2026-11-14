@@ -60,6 +60,12 @@ function chooseDate(label, date) {
   assert.equal(value, date, `${label}: calendar choice must update the form`);
 }
 
+function expandExtraDetails() {
+  browser("scrollintoview", '[role="dialog"] .planning-extra-fields > summary');
+  browser("click", '[role="dialog"] .planning-extra-fields > summary');
+  browser("snapshot", "-i");
+}
+
 async function readPlanning() {
   return (await client.query(anyApi.flows.get, { id: flowId })).planning;
 }
@@ -74,7 +80,9 @@ try {
         name: "Milestone uji kalender",
         startDate: "2027-12-01",
         endDate: "2027-12-31",
-        definitionOfDone: [],
+        definitionOfDone: ["Kriteria yang sudah ditentukan"],
+        description: "Catatan milestone tetap tersimpan",
+        manuallyApproved: true,
       },
     ],
     tasks: [
@@ -85,6 +93,18 @@ try {
         priority: "P1",
         status: "todo",
         dueDate: "2027-12-31",
+        dependencies: ["calendar-ready"],
+        assignee: "Penguji",
+        notes: "Catatan tugas tetap tersimpan",
+        expectedOutput: "Hasil tugas tetap tersimpan",
+      },
+      {
+        id: "calendar-ready",
+        title: "Tugas prasyarat",
+        milestoneIds: ["calendar-m"],
+        priority: "P1",
+        status: "done",
+        dueDate: "2027-12-01",
         dependencies: [],
       },
     ],
@@ -95,7 +115,25 @@ try {
     planning,
   });
   browser("open", `${origin}/f/${flowId}`);
-  browser("wait", "--text", "Ubah target");
+  browser("wait", "--text", "Milestone uji kalender");
+  assert.equal(
+    evaluate("document.querySelectorAll('.planning-nav button').length"),
+    2,
+  );
+  assert.equal(
+    evaluate(
+      "document.querySelector('.planning-nav button[aria-pressed=true]').textContent",
+    ),
+    "Rencana",
+  );
+  browser("check", 'input[aria-label="Selesaikan Tugas uji kalender"]');
+  browser("wait", "--text", "2/2 tugas selesai");
+  assert.equal((await readPlanning()).tasks[0].status, "done");
+  browser("uncheck", 'input[aria-label="Selesaikan Tugas uji kalender"]');
+  browser("wait", "--text", "1/2 tugas selesai");
+  console.log(
+    "PASS: Rencana is the default with two primary views and a working checklist",
+  );
   click("Ubah target");
   click("Buka kalender: Tanggal target");
   assert.equal(evaluate("!!document.querySelector('[data-calendar]')"), true);
@@ -126,10 +164,10 @@ try {
   assert.equal((await readPlanning()).targetDate, "2027-12-21");
   console.log("PASS: target dialog applies and saves a calendar selection");
 
-  click("Susun");
-  chooseDate("Target selesai", "2027-12-20");
+  click("Ubah target");
+  chooseDate("Tanggal target", "2027-12-20");
   click("Simpan target");
-  browser("wait", "--text", "20 Des 2027");
+  browser("wait", "--fn", "!document.querySelector('[role=dialog]')");
   assert.equal((await readPlanning()).targetDate, "2027-12-20");
   click("Ubah milestone");
   chooseDate("Mulai", "2027-12-02");
@@ -139,31 +177,61 @@ try {
   const milestone = (await readPlanning()).milestones[0];
   assert.equal(milestone.startDate, "2027-12-02");
   assert.equal(milestone.endDate, "2027-12-30");
-  console.log("PASS: inline target and both milestone dates persist");
-
-  click(
-    "Tugas uji kalender 31 Des 2027 · PIC belum ditentukan · P1 · Belum dimulai",
+  assert.deepEqual(
+    milestone.definitionOfDone,
+    planning.milestones[0].definitionOfDone,
   );
+  assert.equal(milestone.description, planning.milestones[0].description);
+  assert.equal(milestone.manuallyApproved, true);
+  console.log(
+    "PASS: target and milestone dates persist without losing folded details",
+  );
+
+  click("Ubah tugas: Tugas uji kalender");
+  assert.equal(
+    browser("snapshot", "-i").includes("Buka kalender: Mulai (opsional)"),
+    false,
+  );
+  expandExtraDetails();
   chooseDate("Mulai (opsional)", "2027-12-03");
   chooseDate("Tenggat", "2027-12-29");
   click("Simpan");
   browser("wait", "--fn", "!document.querySelector('[role=dialog]')");
   assert.equal((await readPlanning()).tasks[0].dueDate, "2027-12-29");
   assert.equal((await readPlanning()).tasks[0].startDate, "2027-12-03");
+  const savedTask = (await readPlanning()).tasks[0];
+  for (const field of ["assignee", "notes", "expectedOutput", "dependencies"])
+    assert.deepEqual(savedTask[field], planning.tasks[0][field]);
   browser("reload");
   browser("wait", "--text", "20 Des 2027");
   assert.equal((await readPlanning()).tasks[0].dueDate, "2027-12-29");
   console.log("PASS: task calendar change survives saving and reload");
-  click("Susun");
-  click(
-    "Tugas uji kalender 29 Des 2027 · PIC belum ditentukan · P1 · Belum dimulai",
-  );
+  click("Ubah tugas: Tugas uji kalender");
+  expandExtraDetails();
   click("Buka kalender: Mulai (opsional)");
   click("Kosongkan");
   click("Simpan");
   browser("wait", "--fn", "!document.querySelector('[role=dialog]')");
   assert.equal((await readPlanning()).tasks[0].startDate, undefined);
   console.log("PASS: optional task start date can be cleared");
+
+  click("Tambah tugas: Milestone uji kalender");
+  browser("find", "label", "Judul tugas", "fill", "Tugas ringkas baru");
+  assert.equal(
+    evaluate("document.querySelector('input[aria-label=\"Tenggat\"]').value"),
+    "2027-12-30",
+  );
+  assert.equal(browser("snapshot", "-i").includes("Penanggung jawab"), false);
+  click("Simpan");
+  browser("wait", "--fn", "!document.querySelector('[role=dialog]')");
+  const addedTask = (await readPlanning()).tasks.find(
+    (task) => task.title === "Tugas ringkas baru",
+  );
+  assert.deepEqual(addedTask.milestoneIds, ["calendar-m"]);
+  assert.equal(addedTask.dueDate, "2027-12-30");
+  console.log(
+    "PASS: adding a task uses its milestone and saves from the compact form",
+  );
 
   browser("open", origin);
   browser("wait", "--text", "Buat alur");

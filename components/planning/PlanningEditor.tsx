@@ -4,10 +4,10 @@ import {
   blockedBy,
   formatDate,
   milestoneProgress,
-  milestoneStatus,
   removeMilestone,
   removeTask,
   setTaskStatus,
+  todayDate,
   validatePlanning,
   type PlanningData,
   type PlanningMilestone,
@@ -21,7 +21,7 @@ import {
   CONTROL,
   PlanningField,
   PlanningSelect,
-  ProgressBar,
+  formatDateRange,
 } from "./PlanningFields";
 
 export type SavePlanning = (plan: PlanningData) => Promise<boolean>;
@@ -50,6 +50,20 @@ export function PlanningEditor({
   const close = () => {
     if (!busy) setEditing(null);
   };
+  function addTask(milestone: PlanningMilestone) {
+    open({
+      kind: "task",
+      value: {
+        id: createId(),
+        title: "",
+        milestoneIds: [milestone.id],
+        priority: "P1",
+        status: "todo",
+        dueDate: milestone.endDate,
+        dependencies: [],
+      },
+    });
+  }
   async function save() {
     if (!editing) return;
     let next: PlanningData;
@@ -134,8 +148,7 @@ export function PlanningEditor({
     <>
       <div className="planning-section-heading flex-wrap">
         <div>
-          <h2>Milestone & tugas</h2>
-          <p>Buka milestone untuk mengelola tugas dan kriteria selesainya.</p>
+          <h2>Milestone</h2>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button
@@ -155,34 +168,12 @@ export function PlanningEditor({
           >
             <Plus width={16} height={16} /> Tambah milestone
           </Button>
-          <Button
-            disabled={!plan.milestones.length}
-            onClick={() =>
-              open({
-                kind: "task",
-                value: {
-                  id: createId(),
-                  title: "",
-                  milestoneIds: [plan.milestones[0].id],
-                  priority: "P1",
-                  status: "todo",
-                  dueDate: plan.targetDate,
-                  dependencies: [],
-                },
-              })
-            }
-          >
-            <Plus width={16} height={16} /> Tambah tugas
-          </Button>
         </div>
       </div>
       {!plan.milestones.length && (
         <div className="planning-empty">
-          <h3>Mulai dari milestone pertama</h3>
-          <p>
-            Gunakan Tambah milestone untuk menentukan hasil dan rentang
-            waktunya, lalu tambahkan tugas.
-          </p>
+          <h3>Apa yang ingin kamu capai?</h3>
+          <p>Tambah milestone, tentukan tanggalnya, lalu isi tugasnya.</p>
         </div>
       )}
       <div className="planning-editor-list">
@@ -200,9 +191,7 @@ export function PlanningEditor({
                 </span>
                 <div>
                   <h3>{m.name}</h3>
-                  <p>
-                    {formatDate(m.startDate)} sampai {formatDate(m.endDate)}
-                  </p>
+                  <p>{formatDateRange(m.startDate, m.endDate)}</p>
                 </div>
                 <span>
                   {p.done}/{p.total} tugas
@@ -214,60 +203,49 @@ export function PlanningEditor({
                 />
               </summary>
               <div className="planning-editor-body">
-                {m.description && (
-                  <p className="planning-editor-description">{m.description}</p>
-                )}
                 <div className="planning-editor-tools">
                   <Button
-                    variant="sekunder"
+                    variant="teks"
+                    aria-label={`Tambah tugas: ${m.name}`}
+                    disabled={busy}
+                    onClick={() => addTask(m)}
+                  >
+                    <Plus width={16} height={16} /> Tambah tugas
+                  </Button>
+                  <Button
+                    variant="teks"
+                    disabled={busy}
                     onClick={() => open({ kind: "milestone", value: m })}
                   >
                     <Pencil width={16} height={16} />
                     Ubah milestone
                   </Button>
-                  <span className="t-meta text-muted">
-                    {p.percent}% selesai · {milestoneStatus(plan, m)}
-                  </span>
-                </div>
-                <ProgressBar percent={p.percent} />
-                <div className="planning-dod-panel">
-                  <h4>Kriteria selesai (DoD)</h4>
-                  <ul>
-                    {m.definitionOfDone.map((d, i) => (
-                      <li key={i}>{d}</li>
-                    ))}
-                  </ul>
-                  {!m.definitionOfDone.length && (
-                    <p className="t-body-sm text-muted">
-                      Tambahkan kriteria selesai melalui Ubah milestone.
-                    </p>
-                  )}
-                  <label>
-                    <input
-                      type="checkbox"
-                      className="size-5 shrink-0 accent-green"
-                      checked={m.manuallyApproved === true}
-                      disabled={busy}
-                      onChange={(e) =>
-                        void onSave({
-                          ...plan,
-                          milestones: plan.milestones.map((v) =>
-                            v.id === m.id
-                              ? { ...v, manuallyApproved: e.target.checked }
-                              : v,
-                          ),
-                        })
-                      }
-                    />
-                    Saya sudah memeriksa kriteria selesai
-                  </label>
                 </div>
                 <ul>
                   {plan.tasks
                     .filter((t) => t.milestoneIds.includes(m.id))
                     .map((t) => (
                       <li key={t.id} className="planning-editor-task">
+                        <label className="planning-editor-check">
+                          <input
+                            type="checkbox"
+                            aria-label={`Selesaikan ${t.title}`}
+                            className="size-5 accent-green"
+                            checked={t.status === "done"}
+                            disabled={busy}
+                            onChange={(event) =>
+                              void onSave(
+                                setTaskStatus(
+                                  plan,
+                                  t.id,
+                                  event.target.checked ? "done" : "todo",
+                                ),
+                              )
+                            }
+                          />
+                        </label>
                         <button
+                          aria-label={`Ubah tugas: ${t.title}`}
                           onClick={() => open({ kind: "task", value: t })}
                         >
                           <span>
@@ -277,16 +255,16 @@ export function PlanningEditor({
                               {t.title}
                             </span>
                             <span className="planning-editor-task-meta">
-                              {formatDate(t.dueDate)} ·{" "}
-                              {t.assignee || "PIC belum ditentukan"} ·{" "}
-                              {t.priority} ·{" "}
-                              {t.status === "done"
-                                ? "Selesai"
-                                : t.status === "in_progress"
-                                  ? "Berjalan"
-                                  : "Belum dimulai"}
-                              {blockedBy(plan, t).length > 0 &&
-                                " · Menunggu dependensi"}
+                              {formatDate(t.dueDate)}
+                              {t.status !== "done" &&
+                                t.dueDate < todayDate() &&
+                                " · Terlambat"}
+                              {t.assignee && ` · ${t.assignee}`}
+                              {t.priority === "P0" && " · Utama"}
+                              {t.status === "in_progress" && " · Berjalan"}
+                              {t.status !== "done" &&
+                                blockedBy(plan, t).length > 0 &&
+                                " · Menunggu tugas lain"}
                             </span>
                           </span>
                           <Pencil
@@ -300,10 +278,55 @@ export function PlanningEditor({
                 </ul>
                 {!plan.tasks.some((t) => t.milestoneIds.includes(m.id)) && (
                   <p className="planning-empty-inline">
-                    Belum ada tugas di milestone ini. Gunakan Tambah tugas untuk
-                    menambahkannya.
+                    Belum ada tugas. Tambahkan tugas pertama untuk milestone
+                    ini.
                   </p>
                 )}
+                <details className="planning-disclosure planning-milestone-extra">
+                  <summary>
+                    Detail milestone <ChevronDown width={16} height={16} />
+                  </summary>
+                  <div className="planning-dod-panel">
+                    {m.description && (
+                      <p className="planning-editor-description">
+                        {m.description}
+                      </p>
+                    )}
+                    <h4>Kriteria selesai</h4>
+                    <ul>
+                      {m.definitionOfDone.map((d, i) => (
+                        <li key={i}>{d}</li>
+                      ))}
+                    </ul>
+                    {!m.definitionOfDone.length && (
+                      <p className="t-body-sm text-muted">
+                        Tambahkan kriteria melalui Ubah milestone.
+                      </p>
+                    )}
+                    <label>
+                      <input
+                        type="checkbox"
+                        className="size-5 shrink-0 accent-green"
+                        checked={m.manuallyApproved === true}
+                        disabled={busy}
+                        onChange={(event) =>
+                          void onSave({
+                            ...plan,
+                            milestones: plan.milestones.map((v) =>
+                              v.id === m.id
+                                ? {
+                                    ...v,
+                                    manuallyApproved: event.target.checked,
+                                  }
+                                : v,
+                            ),
+                          })
+                        }
+                      />
+                      Saya sudah memeriksa kriteria selesai
+                    </label>
+                  </div>
+                </details>
               </div>
             </details>
           );
@@ -397,28 +420,35 @@ export function PlanningEditor({
                 onChange={(endDate) => milestoneField({ endDate })}
               />
             </div>
-            <PlanningField label="Deskripsi">
-              <textarea
-                className={CONTROL}
-                rows={3}
-                value={editing.value.description || ""}
-                onChange={(e) =>
-                  milestoneField({ description: e.target.value })
-                }
-              />
-            </PlanningField>
-            <PlanningField label="Definition of Done (satu per baris)">
-              <textarea
-                className={CONTROL}
-                rows={4}
-                value={editing.value.definitionOfDone.join("\n")}
-                onChange={(e) =>
-                  milestoneField({
-                    definitionOfDone: e.target.value.split("\n"),
-                  })
-                }
-              />
-            </PlanningField>
+            <details className="planning-disclosure planning-extra-fields">
+              <summary>
+                Detail tambahan <ChevronDown width={16} height={16} />
+              </summary>
+              <div className="mt-3 grid gap-4">
+                <PlanningField label="Deskripsi">
+                  <textarea
+                    className={CONTROL}
+                    rows={3}
+                    value={editing.value.description || ""}
+                    onChange={(e) =>
+                      milestoneField({ description: e.target.value })
+                    }
+                  />
+                </PlanningField>
+                <PlanningField label="Kriteria selesai (satu per baris)">
+                  <textarea
+                    className={CONTROL}
+                    rows={4}
+                    value={editing.value.definitionOfDone.join("\n")}
+                    onChange={(e) =>
+                      milestoneField({
+                        definitionOfDone: e.target.value.split("\n"),
+                      })
+                    }
+                  />
+                </PlanningField>
+              </div>
+            </details>
           </>
         )}
         {editing?.kind === "task" && (
@@ -435,7 +465,13 @@ export function PlanningEditor({
               open={!editing.value.milestoneIds.length || undefined}
             >
               <summary>
-                Milestone terkait ({editing.value.milestoneIds.length})
+                <span>
+                  Milestone:{" "}
+                  {plan.milestones
+                    .filter((m) => editing.value.milestoneIds.includes(m.id))
+                    .map((m) => m.name)
+                    .join(", ") || "Pilih milestone"}
+                </span>
                 <ChevronDown width={16} height={16} />
               </summary>
               <div className="grid gap-x-4 sm:grid-cols-2">
@@ -463,107 +499,116 @@ export function PlanningEditor({
                 ))}
               </div>
             </details>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <PlanningField label="Prioritas">
-                <PlanningSelect
-                  value={editing.value.priority}
-                  onChange={(e) =>
-                    taskField({
-                      priority: e.target.value as PlanningTask["priority"],
-                    })
-                  }
-                >
-                  <option>P0</option>
-                  <option>P1</option>
-                </PlanningSelect>
-              </PlanningField>
-              <PlanningField label="Status">
-                <PlanningSelect
-                  value={editing.value.status}
-                  onChange={(e) =>
-                    taskField({
-                      status: e.target.value as PlanningTask["status"],
-                    })
-                  }
-                >
-                  <option value="todo">Belum dimulai</option>
-                  <option value="in_progress">Berjalan</option>
-                  <option value="done">Selesai</option>
-                </PlanningSelect>
-              </PlanningField>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <PlanningDateField
-                label="Mulai (opsional)"
-                value={editing.value.startDate || ""}
-                allowEmpty
-                onChange={(date) => changeTaskDates("startDate", date)}
-              />
-              <PlanningDateField
-                label="Tenggat"
-                value={editing.value.dueDate}
-                onChange={(date) => changeTaskDates("dueDate", date)}
-              />
-            </div>
-            <PlanningField label="PIC / pemilik">
-              <input
-                className={CONTROL}
-                value={editing.value.assignee || ""}
-                onChange={(e) => taskField({ assignee: e.target.value })}
-              />
-            </PlanningField>
-            <PlanningField label="Hasil yang diharapkan">
-              <textarea
-                className={CONTROL}
-                rows={2}
-                value={editing.value.expectedOutput || ""}
-                onChange={(e) => taskField({ expectedOutput: e.target.value })}
-              />
-            </PlanningField>
-            <PlanningField label="Catatan">
-              <textarea
-                className={CONTROL}
-                rows={2}
-                value={editing.value.notes || ""}
-                onChange={(e) => taskField({ notes: e.target.value })}
-              />
-            </PlanningField>
-            <details className="planning-disclosure">
+            <PlanningDateField
+              label="Tenggat"
+              value={editing.value.dueDate}
+              onChange={(date) => changeTaskDates("dueDate", date)}
+            />
+            <details className="planning-disclosure planning-extra-fields">
               <summary>
-                Dependensi ({editing.value.dependencies.length})
-                <ChevronDown width={16} height={16} />
+                Detail tambahan <ChevronDown width={16} height={16} />
               </summary>
-              <p className="t-body-sm mb-2 text-muted">
-                Pilih tugas yang perlu selesai lebih dahulu.
-              </p>
-              <div className="max-h-56 overflow-y-auto rounded-lg border border-line p-3">
-                {plan.tasks
-                  .filter((t) => t.id !== editing.value.id)
-                  .map((t) => (
-                    <label
-                      key={t.id}
-                      className="t-body-sm flex min-h-11 items-center gap-3 py-1"
+              <div className="mt-3 grid gap-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <PlanningField label="Prioritas">
+                    <PlanningSelect
+                      value={editing.value.priority}
+                      onChange={(e) =>
+                        taskField({
+                          priority: e.target.value as PlanningTask["priority"],
+                        })
+                      }
                     >
-                      <input
-                        type="checkbox"
-                        className="size-5 shrink-0 accent-green"
-                        checked={editing.value.dependencies.includes(t.id)}
-                        onChange={(e) =>
-                          taskField({
-                            dependencies: e.target.checked
-                              ? [...editing.value.dependencies, t.id]
-                              : editing.value.dependencies.filter(
-                                  (id) => id !== t.id,
-                                ),
-                          })
-                        }
-                      />
-                      {t.title}
-                    </label>
-                  ))}
-                {plan.tasks.length <= 1 && (
-                  <p className="t-meta p-2 text-muted">Belum ada tugas lain.</p>
-                )}
+                      <option value="P0">Utama</option>
+                      <option value="P1">Normal</option>
+                    </PlanningSelect>
+                  </PlanningField>
+                  <PlanningField label="Status">
+                    <PlanningSelect
+                      value={editing.value.status}
+                      onChange={(e) =>
+                        taskField({
+                          status: e.target.value as PlanningTask["status"],
+                        })
+                      }
+                    >
+                      <option value="todo">Belum dimulai</option>
+                      <option value="in_progress">Berjalan</option>
+                      <option value="done">Selesai</option>
+                    </PlanningSelect>
+                  </PlanningField>
+                </div>
+                <PlanningDateField
+                  label="Mulai (opsional)"
+                  value={editing.value.startDate || ""}
+                  allowEmpty
+                  onChange={(date) => changeTaskDates("startDate", date)}
+                />
+                <PlanningField label="Penanggung jawab">
+                  <input
+                    className={CONTROL}
+                    value={editing.value.assignee || ""}
+                    onChange={(e) => taskField({ assignee: e.target.value })}
+                  />
+                </PlanningField>
+                <PlanningField label="Hasil yang diharapkan">
+                  <textarea
+                    className={CONTROL}
+                    rows={2}
+                    value={editing.value.expectedOutput || ""}
+                    onChange={(e) =>
+                      taskField({ expectedOutput: e.target.value })
+                    }
+                  />
+                </PlanningField>
+                <PlanningField label="Catatan">
+                  <textarea
+                    className={CONTROL}
+                    rows={2}
+                    value={editing.value.notes || ""}
+                    onChange={(e) => taskField({ notes: e.target.value })}
+                  />
+                </PlanningField>
+                <details className="planning-disclosure">
+                  <summary>
+                    Menunggu tugas lain ({editing.value.dependencies.length})
+                    <ChevronDown width={16} height={16} />
+                  </summary>
+                  <p className="t-body-sm mb-2 text-muted">
+                    Pilih tugas yang perlu selesai lebih dahulu.
+                  </p>
+                  <div className="max-h-56 overflow-y-auto rounded-lg border border-line p-3">
+                    {plan.tasks
+                      .filter((t) => t.id !== editing.value.id)
+                      .map((t) => (
+                        <label
+                          key={t.id}
+                          className="t-body-sm flex min-h-11 items-center gap-3 py-1"
+                        >
+                          <input
+                            type="checkbox"
+                            className="size-5 shrink-0 accent-green"
+                            checked={editing.value.dependencies.includes(t.id)}
+                            onChange={(e) =>
+                              taskField({
+                                dependencies: e.target.checked
+                                  ? [...editing.value.dependencies, t.id]
+                                  : editing.value.dependencies.filter(
+                                      (id) => id !== t.id,
+                                    ),
+                              })
+                            }
+                          />
+                          {t.title}
+                        </label>
+                      ))}
+                    {plan.tasks.length <= 1 && (
+                      <p className="t-meta p-2 text-muted">
+                        Belum ada tugas lain.
+                      </p>
+                    )}
+                  </div>
+                </details>
               </div>
             </details>
           </>

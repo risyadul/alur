@@ -3,23 +3,20 @@ import type { PlanningFlow } from "@/lib/types";
 import type { StorageStatus } from "@/lib/storage";
 import {
   blockedBy,
-  dayNumber,
   formatDate,
   isCalendarDate,
   milestoneProgress,
   milestoneStatus,
   planningStages,
   progress,
-  todayDate,
   validatePlanning,
-  weeklyPlan,
   type PlanningData,
   type ScenarioId,
 } from "@/lib/planning";
 import { proposeScenario, SCENARIOS } from "@/lib/planning-template";
 import { Button } from "@/components/ui/Button";
 import { Sheet } from "@/components/ui/Sheet";
-import { ArrowLeft, ChevronDown, Check } from "@/components/ui/icons";
+import { ArrowLeft, ChevronDown, Check, Pencil } from "@/components/ui/icons";
 import { PetaCanvas } from "@/components/peta/PetaCanvas";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { PlanningEditor } from "./PlanningEditor";
@@ -32,10 +29,10 @@ import "./planning.css";
 
 type Tab = "dashboard" | "susun" | "peta" | "timeline" | "mingguan";
 const TABS: [Tab, string][] = [
+  ["susun", "Rencana"],
+  ["timeline", "Jadwal"],
   ["dashboard", "Ringkasan"],
-  ["susun", "Susun"],
   ["peta", "Peta"],
-  ["timeline", "Timeline"],
   ["mingguan", "Mingguan"],
 ];
 type Props = {
@@ -58,10 +55,9 @@ export function PlanningView({
   storageStatus,
 }: Props) {
   const plan = flow.planning;
-  const [tab, setActiveTab] = useState<Tab>("dashboard");
+  const [tab, setActiveTab] = useState<Tab>("susun");
   function setTab(next: Tab) {
     setActiveTab(next);
-    if (next === "susun") setTargetDraft(plan.targetDate);
     window.scrollTo({ top: 0 });
   }
   const [milestoneFilter, setMilestoneFilter] = useState("");
@@ -75,7 +71,6 @@ export function PlanningView({
   const [targetDraft, setTargetDraft] = useState(plan.targetDate);
   const [isEditingTarget, setIsEditingTarget] = useState(false);
   const stats = progress(plan.tasks);
-  const countdown = dayNumber(plan.targetDate) - dayNumber(todayDate());
   const tasks = plan.tasks.filter(
     (t) =>
       (!milestoneFilter || t.milestoneIds.includes(milestoneFilter)) &&
@@ -175,9 +170,6 @@ export function PlanningView({
             </button>
           </div>
           <div className="planning-actions">
-            <Button variant="sekunder" onClick={onEditFlow}>
-              Ubah alur
-            </Button>
             <details
               className="planning-options"
               onKeyDown={(event) => {
@@ -192,8 +184,43 @@ export function PlanningView({
                 <ChevronDown width={16} height={16} />
               </summary>
               <div>
+                <p className="planning-menu-label">Tampilan lain</p>
+                {TABS.slice(2).map(([id, label]) => (
+                  <button
+                    key={id}
+                    aria-pressed={tab === id}
+                    onClick={(event) => {
+                      event.currentTarget
+                        .closest("details")
+                        ?.removeAttribute("open");
+                      setTab(id);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+                {plan.templateId === "wedding" && (
+                  <>
+                    <p className="planning-menu-label">Template pernikahan</p>
+                    {(["march", "may"] as const).map((s) => (
+                      <button
+                        key={s}
+                        disabled={busy}
+                        onClick={(event) => {
+                          event.currentTarget
+                            .closest("details")
+                            ?.removeAttribute("open");
+                          setError("");
+                          setScenario(s);
+                        }}
+                      >
+                        Skenario {s === "march" ? "Maret" : "Mei"}
+                      </button>
+                    ))}
+                  </>
+                )}
+                <p className="planning-menu-label">Alur</p>
                 <button
-                  className="planning-mobile-edit"
                   onClick={(event) => {
                     event.currentTarget
                       .closest("details")
@@ -234,83 +261,38 @@ export function PlanningView({
           <div>
             <h1>{flow.name}</h1>
             {flow.tujuan && <p className="planning-purpose">{flow.tujuan}</p>}
-            <p className="planning-counts">
-              {plan.milestones.length} milestone
-              <span aria-hidden="true"> / </span>
-              {weeklyPlan(plan).length} minggu
-              <span aria-hidden="true"> / </span>
-              {stats.total} tugas
-            </p>
           </div>
-          <div className="planning-target">
-            <div className="planning-target-date">
-              <span>Target selesai</span>
-              <time dateTime={plan.targetDate}>
-                {formatDate(plan.targetDate)}
-              </time>
-              <span>
-                {countdown >= 0
-                  ? `${countdown} hari lagi`
-                  : `${-countdown} hari lewat dari target`}
-              </span>
-            </div>
-            <div className="planning-target-actions">
-              <Button
-                variant="sekunder"
-                disabled={busy}
-                onClick={() => {
-                  setTargetDraft(plan.targetDate);
-                  setError("");
-                  setIsEditingTarget(true);
-                }}
-              >
-                Ubah target
-              </Button>
-              {plan.templateId === "wedding" && (
-                <details className="planning-template-options">
-                  <summary>
-                    Opsi template <ChevronDown width={16} height={16} />
-                  </summary>
-                  <div
-                    className="planning-scenarios"
-                    aria-label="Skenario target"
-                  >
-                    {(["march", "may"] as const).map((s) => (
-                      <button
-                        key={s}
-                        aria-pressed={plan.scenarioId === s}
-                        disabled={busy}
-                        onClick={() => {
-                          setError("");
-                          setScenario(s);
-                        }}
-                      >
-                        {s === "march" ? "Maret" : "Mei"}
-                        {plan.scenarioId === s && (
-                          <Check width={14} height={14} />
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </details>
-              )}
-            </div>
-          </div>
+          <Button
+            variant="sekunder"
+            aria-label="Ubah target"
+            className="planning-target-button"
+            disabled={busy}
+            onClick={() => {
+              setTargetDraft(plan.targetDate);
+              setError("");
+              setIsEditingTarget(true);
+            }}
+          >
+            <span>Target {formatDate(plan.targetDate)}</span>
+            <Pencil width={14} height={14} />
+          </Button>
         </div>
         <div className="planning-progress-line">
           <span>
-            <strong>{stats.percent}%</strong> selesai
+            <strong>
+              {stats.done}/{stats.total}
+            </strong>{" "}
+            tugas selesai
           </span>
           <ProgressBar
             percent={stats.percent}
             label="Progres keseluruhan rencana"
           />
-          <span>
-            {stats.done} dari {stats.total} tugas
-          </span>
         </div>
-        <nav className="planning-desktop-nav" aria-label="Tampilan planning">
-          {TABS.map(([id, label]) => (
+        <nav className="planning-nav" aria-label="Tampilan planning">
+          {TABS.filter(
+            ([id]) => id === "susun" || id === "timeline" || id === tab,
+          ).map(([id, label]) => (
             <button
               key={id}
               aria-pressed={tab === id}
@@ -320,20 +302,6 @@ export function PlanningView({
             </button>
           ))}
         </nav>
-        <div className="planning-mobile-nav">
-          <PlanningField label="Tampilan rencana">
-            <PlanningSelect
-              value={tab}
-              onChange={(e) => setTab(e.target.value as Tab)}
-            >
-              {TABS.map(([id, label]) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
-            </PlanningSelect>
-          </PlanningField>
-        </div>
       </div>
       <main
         id="planning-main"
@@ -360,14 +328,14 @@ export function PlanningView({
           <>
             <p className="planning-map-hint">
               Ketuk milestone untuk detail. Jadwal paralel dapat dilihat di
-              Timeline.
+              Jadwal.
             </p>
             <ErrorBoundary
               fallback={
                 <div className="planning-empty">
                   <h2>Peta belum dapat ditampilkan</h2>
-                  <p>Data rencana tetap tersedia di Susun.</p>
-                  <Button onClick={() => setTab("susun")}>Buka Susun</Button>
+                  <p>Data tetap tersedia di Rencana.</p>
+                  <Button onClick={() => setTab("susun")}>Buka Rencana</Button>
                 </div>
               }
             >
@@ -382,37 +350,7 @@ export function PlanningView({
           </>
         )}
         {tab === "susun" && (
-          <>
-            <form
-              className="planning-target-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void saveTargetDate();
-              }}
-            >
-              <div>
-                <h2>Tanggal target</h2>
-                <p>Mengubah target tidak menggeser jadwal tugas.</p>
-              </div>
-              <PlanningDateField
-                label="Target selesai"
-                value={targetDraft}
-                onChange={setTargetDraft}
-              />
-              <Button
-                type="submit"
-                variant="sekunder"
-                disabled={
-                  busy ||
-                  !isCalendarDate(targetDraft) ||
-                  targetDraft === plan.targetDate
-                }
-              >
-                Simpan target
-              </Button>
-            </form>
-            <PlanningEditor plan={plan} onSave={save} busy={busy} />
-          </>
+          <PlanningEditor plan={plan} onSave={save} busy={busy} />
         )}
         {(tab === "timeline" || tab === "mingguan") && (
           <>
@@ -449,8 +387,8 @@ export function PlanningView({
                     onChange={(e) => setPriorityFilter(e.target.value)}
                   >
                     <option value="">Semua prioritas</option>
-                    <option value="P0">P0 · Utama</option>
-                    <option value="P1">P1 · Pendukung</option>
+                    <option value="P0">Utama</option>
+                    <option value="P1">Normal</option>
                   </PlanningSelect>
                 </PlanningField>
                 <PlanningField label="Status">
@@ -551,9 +489,7 @@ export function PlanningView({
           onChange={setTargetDraft}
         />
         <p className="t-body text-muted">
-          Pilih tanggal sesuai rencanamu. Tanggal milestone dan tugas tetap
-          dapat kamu atur sendiri di Susun; mengubah target tidak menggeser
-          jadwalnya.
+          Mengubah target tidak menggeser tanggal milestone atau tugas.
         </p>
       </Sheet>
       <Sheet
@@ -683,7 +619,7 @@ export function PlanningView({
                 setTab("susun");
               }}
             >
-              Kelola di Susun
+              Buka Rencana
             </Button>
           )
         }

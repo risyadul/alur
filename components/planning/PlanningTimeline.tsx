@@ -74,11 +74,8 @@ export function PlanningTimeline({
     <section>
       <div className="planning-section-heading flex-wrap">
         <div>
-          <h2>Timeline</h2>
-          <p>
-            Lihat milestone yang berjalan paralel. Geser jadwal ke samping untuk
-            menjelajah.
-          </p>
+          <h2>Jadwal</h2>
+          <p>Tanggal milestone dan tugas dalam satu tampilan.</p>
         </div>
         <div className="flex flex-wrap items-end gap-4">
           <label className="t-body flex min-h-11 items-center gap-2">
@@ -105,8 +102,7 @@ export function PlanningTimeline({
         <div className="planning-empty">
           <h3>Belum ada jadwal milestone</h3>
           <p>
-            Tambahkan milestone beserta tanggalnya di Susun untuk menampilkan
-            timeline.
+            Tambahkan milestone dan tanggalnya di Rencana.
           </p>
         </div>
       ) : (

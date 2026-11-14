@@ -69,8 +69,8 @@ export function PlanningOverview({
           onSave={onSave}
           emptyMessage={
             plan.tasks.length
-              ? "Semua tugas selesai. Tinjau konfirmasi DoD di Susun."
-              : "Tambahkan tugas di Susun untuk mulai menjalankan rencana."
+              ? "Semua tugas selesai. Periksa kriteria selesai di Rencana."
+              : "Tambahkan tugas di Rencana untuk mulai."
           }
         />
         <Button variant="sekunder" className="w-full" onClick={onWeekly}>

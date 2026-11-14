@@ -9,13 +9,16 @@ weekly tasks. ENERGY 1 / RHYTHM 2 / MOTION 1.
 
 ## Decisions
 
-- The plan title is the focal point; a compact target panel groups its date and progress instead of four equally weighted statistic cards.
-- The overview pairs a dated milestone roadmap with the next tasks because the user needs to understand timing and decide what to do next.
+- The plan opens directly on milestone checklists so reading, adding and completing tasks happen in one place.
+- The title is the focal point; one target button and one progress line keep the header short. Target editing has one entry point.
+- Rencana and Jadwal are the two primary views on every screen size. Ringkasan, Peta and Mingguan remain available under Lainnya; choosing one reveals its active tab while keeping Rencana one tap away.
 - Milestones use stable numbered rows and real date bars, not decorative feature cards; numbers identify workstreams without implying sequential scheduling.
 - Paper and serif headings retain Alur's identity; sans-serif task text remains readable in dense lists.
 - Green marks actions and completion; amber appears only on urgent or blocked work, with text explaining the state.
-- Existing destinations stay unchanged; mobile uses a labeled view selector because five desktop tabs crowd a narrow screen.
-- More spacious section boundaries separate planning decisions, while compact task rows keep execution lists easy to scan.
+- A task is added from its milestone and inherits that milestone's end date to avoid an extra setup step.
+- Compact task rows show a completion checkbox, task title and due date. Owner, urgent priority and dependency hints appear only when they carry information; empty owner and default status labels are omitted.
+- Task forms begin with title, milestone and due date. Extra fields and milestone completion criteria are collapsed so optional detail does not interrupt routine work; their saved values are retained.
+- A 1000px reading column, shorter header and 12px milestone spacing keep the list compact. Controls retain 44px touch targets and labels instead of shrinking text or hit areas.
 - Dialogs have a visible close control and a fixed action footer so long forms do not hide Save.
 - Existing line icons are reused only for back, add, edit, close, expansion, and document actions; no new visual assets are introduced.
 - The map keeps Alur's existing dotted board and camera: dots indicate the movable canvas rather than decorating document views.
