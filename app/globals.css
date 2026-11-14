@@ -45,6 +45,15 @@ body {
   overscroll-behavior: none;
 }
 
+/* Keep calendar selection in the form instead of the browser's native popup. */
+.planning-date-input::-webkit-calendar-picker-indicator {
+  display: none;
+}
+
+.planning-date-field:has([data-calendar]) {
+  grid-column: 1 / -1;
+}
+
 @layer base {
   :is(a[href], button, summary, select, label[for], label:has(input[type="checkbox"]), input[type="checkbox"], input[type="radio"], [role="tab"]):not(:disabled):not([aria-disabled="true"]) {
     cursor: pointer;

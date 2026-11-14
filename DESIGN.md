@@ -25,5 +25,6 @@ weekly tasks. ENERGY 1 / RHYTHM 2 / MOTION 1.
 - Planning starts with an empty plan and a user-selected target; wedding milestones and dates appear only after an explicit template choice.
 - Native select behavior is retained with one controlled chevron, 12px icon inset, and 44px trailing padding so the icon cannot collide with its text.
 - Shared field spacing uses 8px label gaps, 12px horizontal padding, and a 44px minimum height; empty alert blocks do not reserve footer margins.
+- Calendar selection stays inside the form so Yab does not need to commit a native calendar popup. The shared date field retains typed date entry, labels, paper surfaces and green selection; its calendar expands in the document flow rather than covering dialog actions.
 
 Validation evidence is recorded in `docs/planning-ui-verification.md`.

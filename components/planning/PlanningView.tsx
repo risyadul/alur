@@ -23,15 +23,11 @@ import { ArrowLeft, ChevronDown, Check } from "@/components/ui/icons";
 import { PetaCanvas } from "@/components/peta/PetaCanvas";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { PlanningEditor } from "./PlanningEditor";
+import { PlanningDateField } from "./PlanningDateField";
 import { PlanningOverview } from "./PlanningOverview";
 import { PlanningTimeline } from "./PlanningTimeline";
 import { PlanningWeekly } from "./PlanningWeekly";
-import {
-  CONTROL,
-  PlanningField,
-  PlanningSelect,
-  ProgressBar,
-} from "./PlanningFields";
+import { PlanningField, PlanningSelect, ProgressBar } from "./PlanningFields";
 import "./planning.css";
 
 type Tab = "dashboard" | "susun" | "peta" | "timeline" | "mingguan";
@@ -398,14 +394,11 @@ export function PlanningView({
                 <h2>Tanggal target</h2>
                 <p>Mengubah target tidak menggeser jadwal tugas.</p>
               </div>
-              <PlanningField label="Target selesai">
-                <input
-                  type="date"
-                  className={CONTROL}
-                  value={targetDraft}
-                  onChange={(e) => setTargetDraft(e.target.value)}
-                />
-              </PlanningField>
+              <PlanningDateField
+                label="Target selesai"
+                value={targetDraft}
+                onChange={setTargetDraft}
+              />
               <Button
                 type="submit"
                 variant="sekunder"
@@ -552,14 +545,11 @@ export function PlanningView({
           </>
         }
       >
-        <PlanningField label="Tanggal target">
-          <input
-            type="date"
-            className={CONTROL}
-            value={targetDraft}
-            onChange={(event) => setTargetDraft(event.target.value)}
-          />
-        </PlanningField>
+        <PlanningDateField
+          label="Tanggal target"
+          value={targetDraft}
+          onChange={setTargetDraft}
+        />
         <p className="t-body text-muted">
           Pilih tanggal sesuai rencanamu. Tanggal milestone dan tugas tetap
           dapat kamu atur sendiri di Susun; mengubah target tidak menggeser

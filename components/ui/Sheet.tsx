@@ -27,6 +27,7 @@ export function Sheet({
     if (!isOpen) return;
 
     const handleKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === "Escape") onClose();
       if (e.key !== "Tab") return;
       const controls = panelRef.current?.querySelectorAll<HTMLElement>(

@@ -14,6 +14,7 @@ import {
   type PlanningTask,
 } from "@/lib/planning";
 import { Button } from "@/components/ui/Button";
+import { PlanningDateField } from "./PlanningDateField";
 import { Sheet } from "@/components/ui/Sheet";
 import { ChevronDown, Pencil, Plus } from "@/components/ui/icons";
 import {
@@ -385,24 +386,16 @@ export function PlanningEditor({
               />
             </PlanningField>
             <div className="grid gap-3 sm:grid-cols-2">
-              <PlanningField label="Mulai">
-                <input
-                  type="date"
-                  className={CONTROL}
-                  value={editing.value.startDate}
-                  onChange={(e) =>
-                    milestoneField({ startDate: e.target.value })
-                  }
-                />
-              </PlanningField>
-              <PlanningField label="Selesai">
-                <input
-                  type="date"
-                  className={CONTROL}
-                  value={editing.value.endDate}
-                  onChange={(e) => milestoneField({ endDate: e.target.value })}
-                />
-              </PlanningField>
+              <PlanningDateField
+                label="Mulai"
+                value={editing.value.startDate}
+                onChange={(startDate) => milestoneField({ startDate })}
+              />
+              <PlanningDateField
+                label="Selesai"
+                value={editing.value.endDate}
+                onChange={(endDate) => milestoneField({ endDate })}
+              />
             </div>
             <PlanningField label="Deskripsi">
               <textarea
@@ -500,22 +493,17 @@ export function PlanningEditor({
               </PlanningField>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <PlanningField label="Mulai (opsional)">
-                <input
-                  type="date"
-                  className={CONTROL}
-                  value={editing.value.startDate || ""}
-                  onChange={(e) => changeTaskDates("startDate", e.target.value)}
-                />
-              </PlanningField>
-              <PlanningField label="Tenggat">
-                <input
-                  type="date"
-                  className={CONTROL}
-                  value={editing.value.dueDate}
-                  onChange={(e) => changeTaskDates("dueDate", e.target.value)}
-                />
-              </PlanningField>
+              <PlanningDateField
+                label="Mulai (opsional)"
+                value={editing.value.startDate || ""}
+                allowEmpty
+                onChange={(date) => changeTaskDates("startDate", date)}
+              />
+              <PlanningDateField
+                label="Tenggat"
+                value={editing.value.dueDate}
+                onChange={(date) => changeTaskDates("dueDate", date)}
+              />
             </div>
             <PlanningField label="PIC / pemilik">
               <input

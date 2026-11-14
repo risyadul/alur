@@ -13,11 +13,8 @@ import {
   type ScenarioId,
 } from "@/lib/planning";
 import { PlanningView } from "./planning/PlanningView";
-import {
-  CONTROL,
-  PlanningField,
-  PlanningSelect,
-} from "./planning/PlanningFields";
+import { PlanningDateField } from "./planning/PlanningDateField";
+import { PlanningField, PlanningSelect } from "./planning/PlanningFields";
 import type { FlowTab, Item } from "@/lib/types";
 import { useFlowsConvex } from "@/hooks/use-flows-convex";
 import { Dashboard } from "./dashboard/Dashboard";
@@ -325,15 +322,12 @@ export function AlurApp({ initialFlowId = null }: Props) {
                 </PlanningSelect>
               </PlanningField>
             ) : (
-              <PlanningField label="Tanggal target (wajib)">
-                <input
-                  type="date"
-                  className={CONTROL}
-                  required
-                  value={targetDate}
-                  onChange={(e) => setTargetDate(e.target.value)}
-                />
-              </PlanningField>
+              <PlanningDateField
+                label="Tanggal target (wajib)"
+                required
+                value={targetDate}
+                onChange={setTargetDate}
+              />
             )}
           </>
         )}

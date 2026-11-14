@@ -125,3 +125,14 @@ select padding alone controlled its chevron.
 - R-26 PASS: Created the user-named milestone Riset kebutuhan with dates 1–30 September 2030; its name and range persisted after reload, without wedding milestones or a fixed March/May scenario.
 - R-23/R-38 PASS: Wedding content requires explicit template selection. Existing template-based plans expose the general Ubah target action; March/May proposals are secondary under Opsi template.
 - R-35 PASS: 21 tests, typecheck, lint and Webpack production build passed during this follow-up. The temporary custom flow is removed after verification; existing user flows are left untouched.
+
+## Calendar compatibility follow-up
+
+- R-26/R-35 PASS: `npm run test:dates` clicks the shared calendar on the running local app and checks Convex persistence for modal and inline targets, both milestone dates, task start and due dates, reload, and clearing an optional start date. Each run removes its own temporary flow. The command requires the `agent-browser` CLI and the development app on port 3100 (`ALUR_TEST_URL` can select another localhost port); it refuses a production backend selector.
+- R-32 PASS: The browser regression checks arrow navigation from 31 December to 1 January, Enter to apply the date, and Escape to close only the calendar. The Escape assertion initially failed; `Sheet` now honors prevented keyboard events, and the same assertion passes.
+- R-03/R-39 PASS: At 375 × 812 the calendar has no horizontal document overflow. Date buttons measure 45.28 × 44px; the dialog retains its action footer while its calendar scrolls inside the body. Desktop and mobile screenshots were inspected.
+- R-25 PASS: Computed text contrast is 16.07:1 (ink/surface), 6.38:1 (white/green selection), and 5.67:1 (muted/surface). The field border is 3.53:1 against surface, above the non-text 3:1 threshold.
+- Hard Gate PASS: The existing gate above still applies. The changed fields have visible labels, real calendar selection, validation and save feedback, keyboard access and pointer states; no visual assets, statistics, navigation destinations or claims were added.
+- Purpose-Gate PASS: Calendar arrows navigate actual months. Existing paper surfaces and green selected dates communicate input state. The in-flow calendar keeps selection within the form instead of relying on Yab's native popup commit.
+- Liveliness PASS: The existing ENERGY 1 / RHYTHM 2 / MOTION 1 direction, serif headings, structural spacing and green action accent remain. No decorative motion or new visual language was added.
+- Craftsmanship PASS: All Planning date entry points use the same component. Native date typing remains available; calendar choices call the form's change handler directly and persist through the existing save path. Temporary test data is isolated from user plans.
