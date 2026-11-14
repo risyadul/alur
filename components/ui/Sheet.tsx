@@ -1,16 +1,26 @@
 // Lihat catatan di Field.tsx — batas client dipegang AlurApp, bukan file ini.
 import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
+import { Close } from "./icons";
 
 type Props = {
   isOpen: boolean;
   onClose: () => void;
   title: string;
   children: ReactNode;
+  footer?: ReactNode;
+  isWide?: boolean;
 };
 
 /** PRD §10 — bottom sheet di mobile, terpusat di layar lebar. */
-export function Sheet({ isOpen, onClose, title, children }: Props) {
+export function Sheet({
+  isOpen,
+  onClose,
+  title,
+  children,
+  footer,
+  isWide = false,
+}: Props) {
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -18,6 +28,34 @@ export function Sheet({ isOpen, onClose, title, children }: Props) {
 
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
+      if (e.key !== "Tab") return;
+      const controls = panelRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), summary, a[href], [tabindex="0"]',
+      );
+      const visible = Array.from(controls ?? []).filter(
+        (el) => el.getClientRects().length > 0,
+      );
+      const first = visible[0];
+      const last = visible.at(-1);
+      if (!first) {
+        e.preventDefault();
+        return;
+      }
+      if (
+        e.shiftKey &&
+        (document.activeElement === first ||
+          document.activeElement === panelRef.current)
+      ) {
+        e.preventDefault();
+        last?.focus();
+      } else if (
+        !e.shiftKey &&
+        (document.activeElement === last ||
+          document.activeElement === panelRef.current)
+      ) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener("keydown", handleKey);
 
@@ -32,8 +70,15 @@ export function Sheet({ isOpen, onClose, title, children }: Props) {
 
   useEffect(() => {
     if (!isOpen) return;
-    const firstInput = panelRef.current?.querySelector<HTMLElement>("input, textarea");
+    const previousFocus = document.activeElement;
+    const firstInput =
+      panelRef.current?.querySelector<HTMLElement>("input, textarea, select") ??
+      panelRef.current?.querySelector<HTMLElement>("button");
     (firstInput ?? panelRef.current)?.focus();
+    return () => {
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected)
+        previousFocus.focus();
+    };
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -43,6 +88,7 @@ export function Sheet({ isOpen, onClose, title, children }: Props) {
       <button
         type="button"
         aria-label="Tutup"
+        tabIndex={-1}
         onClick={onClose}
         className="absolute inset-0 animate-[fade-in_160ms_ease-out] bg-ink/40"
       />
@@ -52,11 +98,27 @@ export function Sheet({ isOpen, onClose, title, children }: Props) {
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className="relative w-full max-w-[420px] animate-[sheet-in_220ms_var(--ease-out-expo)] rounded-t-[22px] bg-surface p-5 pb-7 shadow-sheet outline-none sm:rounded-[18px] sm:pb-5"
+        className={`relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-surface shadow-sheet outline-none sm:rounded-2xl ${isWide ? "max-w-[620px]" : "max-w-[420px]"}`}
       >
-        <div className="mx-auto mb-4 h-1 w-[38px] rounded-full bg-line sm:hidden" />
-        <h2 className="t-seksi mb-4 text-ink">{title}</h2>
-        <div className="flex flex-col gap-4">{children}</div>
+        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-5 py-3 sm:px-6">
+          <h2 className="t-kartu text-ink">{title}</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup dialog"
+            className="grid size-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-paper active:bg-line-2"
+          >
+            <Close />
+          </button>
+        </div>
+        <div className="flex min-h-0 flex-col gap-5 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
+          {children}
+        </div>
+        {footer && (
+          <div className="shrink-0 border-t border-line bg-surface px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -3,6 +3,7 @@ import { readMapEdgeColors } from "@/lib/map-colors";
 
 type Props = {
   layout: MapLayout;
+  sequential?: boolean;
   collapsedIds: ReadonlySet<string>;
 };
 
@@ -13,7 +14,7 @@ type Props = {
  * Warna diberikan sebagai presentation attribute, bukan kelas Tailwind — lihat
  * alasannya di `lib/map-colors.ts` (kelas CSS tidak selamat sampai gambar ekspor).
  */
-export function MapEdges({ layout, collapsedIds }: Props) {
+export function MapEdges({ layout, collapsedIds, sequential = true }: Props) {
   const color = readMapEdgeColors();
 
   return (
@@ -45,19 +46,22 @@ export function MapEdges({ layout, collapsedIds }: Props) {
       </defs>
 
       {/* Antar-tahap: garis horizontal berpanah, hijau. */}
-      {layout.stages.slice(0, -1).map((stage, i) => (
-        <line
-          key={`flow-${stage.stageId}`}
-          x1={stage.x + MAP.SW}
-          y1={MAP.SH / 2}
-          x2={layout.stages[i + 1].x - 7}
-          y2={MAP.SH / 2}
-          stroke={color.flow}
-          strokeWidth={1.5}
-          strokeLinecap="round"
-          markerEnd="url(#alur-panah)"
-        />
-      ))}
+      {sequential &&
+        layout.stages
+          .slice(0, -1)
+          .map((stage, i) => (
+            <line
+              key={`flow-${stage.stageId}`}
+              x1={stage.x + MAP.SW}
+              y1={MAP.SH / 2}
+              x2={layout.stages[i + 1].x - 7}
+              y2={MAP.SH / 2}
+              stroke={color.flow}
+              strokeWidth={1.5}
+              strokeLinecap="round"
+              markerEnd="url(#alur-panah)"
+            />
+          ))}
 
       {layout.stages.map((stage) => (
         <g

@@ -1,4 +1,5 @@
 import type { AlurData, Flow, Item, Stage } from "./types";
+import { isPlanningData } from "./planning";
 import { createId } from "./id";
 
 /** PRD §9 — satu kunci berisi seluruh larik flows sebagai JSON. */
@@ -56,17 +57,25 @@ function normalizeFlow(raw: unknown): Flow | null {
   const stages = Array.isArray(raw.stages)
     ? raw.stages.map(normalizeStage).filter((s): s is Stage => s !== null)
     : [];
-  return {
+  const base = {
     id: asString(raw.id) || createId(),
     name,
     tujuan: asString(raw.tujuan),
     createdAt: typeof raw.createdAt === "number" ? raw.createdAt : Date.now(),
     stages,
   };
+  if (raw.type === "planning") {
+    if (!isPlanningData(raw.planning))
+      throw new Error("Data planning tidak valid");
+    return { ...base, type: "planning", planning: raw.planning };
+  }
+  return base;
 }
 
 export function normalizeData(raw: unknown): AlurData {
   if (!isRecord(raw) || !Array.isArray(raw.flows)) return EMPTY_DATA;
+  if (raw.schemaVersion !== undefined && raw.schemaVersion !== 1)
+    throw new Error("Versi penyimpanan tidak didukung");
   return {
     flows: raw.flows.map(normalizeFlow).filter((f): f is Flow => f !== null),
   };
@@ -79,7 +88,17 @@ export function loadData(): { data: AlurData; status: StorageStatus } {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return { data: EMPTY_DATA, status: "persisted" };
-    return { data: normalizeData(JSON.parse(raw)), status: "persisted" };
+    try {
+      return { data: normalizeData(JSON.parse(raw)), status: "persisted" };
+    } catch {
+      // Retain the unreadable original and recover the last valid snapshot.
+      window.localStorage.setItem(`${STORAGE_KEY}:recovery`, raw);
+      const backup = window.localStorage.getItem(`${STORAGE_KEY}:backup`);
+      return {
+        data: backup ? normalizeData(JSON.parse(backup)) : EMPTY_DATA,
+        status: "memory",
+      };
+    }
   } catch {
     // JSON rusak atau localStorage diblokir — jangan kosongkan layar, jalan terus di memori.
     return { data: EMPTY_DATA, status: "memory" };
@@ -89,7 +108,19 @@ export function loadData(): { data: AlurData; status: StorageStatus } {
 export function saveData(data: AlurData): StorageStatus {
   if (typeof window === "undefined") return "memory";
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    const previous = window.localStorage.getItem(STORAGE_KEY);
+    if (previous) {
+      try {
+        normalizeData(JSON.parse(previous));
+        window.localStorage.setItem(`${STORAGE_KEY}:backup`, previous);
+      } catch {
+        window.localStorage.setItem(`${STORAGE_KEY}:recovery`, previous);
+      }
+    }
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...data, schemaVersion: 1 }),
+    );
     return "persisted";
   } catch {
     return "memory";

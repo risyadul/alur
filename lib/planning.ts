@@ -1,0 +1,334 @@
+import type { Stage } from "./types";
+
+export type ScenarioId = "march" | "may";
+export type TaskStatus = "todo" | "in_progress" | "done";
+export type Priority = "P0" | "P1";
+export interface TaskDates {
+  startDate?: string;
+  dueDate: string;
+}
+export interface PlanningTask extends TaskDates {
+  id: string;
+  title: string;
+  milestoneIds: string[];
+  priority: Priority;
+  status: TaskStatus;
+  dependencies: string[];
+  assignee?: string;
+  expectedOutput?: string;
+  notes?: string;
+  completedAt?: string;
+  scenarioDates?: { march: TaskDates; may: TaskDates };
+}
+export interface PlanningMilestone {
+  id: string;
+  name: string;
+  description?: string;
+  startDate: string;
+  endDate: string;
+  definitionOfDone: string[];
+  manuallyApproved?: boolean;
+  templateKey?: "M1" | "M2" | "M3" | "M4";
+}
+export interface PlanningData {
+  schemaVersion: 1;
+  targetDate: string;
+  templateId?: "wedding";
+  scenarioId?: ScenarioId;
+  milestones: PlanningMilestone[];
+  tasks: PlanningTask[];
+}
+
+const DAY = 86_400_000;
+export function dayNumber(date: string): number {
+  return Date.parse(`${date}T00:00:00Z`) / DAY;
+}
+export function addDays(date: string, days: number): string {
+  return new Date((dayNumber(date) + days) * DAY).toISOString().slice(0, 10);
+}
+export function todayDate(): string {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+export function isCalendarDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+    return false;
+  const time = dayNumber(value);
+  return (
+    Number.isFinite(time) &&
+    new Date(time * DAY).toISOString().slice(0, 10) === value
+  );
+}
+export function formatDate(date: string): string {
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${date}T00:00:00Z`));
+}
+export function mondayOf(date: string): string {
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return addDays(date, -((weekday + 6) % 7));
+}
+
+/** Shared by local persistence, editor, and Convex: reject invalid graphs atomically. */
+export function validatePlanning(plan: PlanningData): string | null {
+  if (plan.schemaVersion !== 1) return "Versi planning tidak didukung.";
+  if (!isCalendarDate(plan.targetDate)) return "Tanggal target tidak valid.";
+  const milestoneIds = new Set(plan.milestones.map((m) => m.id));
+  const tasks = new Map(plan.tasks.map((t) => [t.id, t]));
+  if (
+    milestoneIds.size !== plan.milestones.length ||
+    tasks.size !== plan.tasks.length
+  )
+    return "ID milestone dan tugas harus unik.";
+  for (const m of plan.milestones) {
+    if (
+      typeof m.id !== "string" ||
+      !m.id ||
+      typeof m.name !== "string" ||
+      !m.name.trim()
+    )
+      return "Nama milestone wajib diisi.";
+    if (
+      !isCalendarDate(m.startDate) ||
+      !isCalendarDate(m.endDate) ||
+      m.startDate > m.endDate
+    )
+      return "Tanggal mulai milestone harus sebelum atau sama dengan tanggal selesai.";
+  }
+  for (const t of plan.tasks) {
+    if (
+      typeof t.id !== "string" ||
+      !t.id ||
+      typeof t.title !== "string" ||
+      !t.title.trim()
+    )
+      return "Judul tugas wajib diisi.";
+    if (
+      !["todo", "in_progress", "done"].includes(t.status) ||
+      !["P0", "P1"].includes(t.priority)
+    )
+      return "Status atau prioritas tugas tidak valid.";
+    if (
+      !isCalendarDate(t.dueDate) ||
+      (t.startDate !== undefined &&
+        (!isCalendarDate(t.startDate) || t.startDate > t.dueDate))
+    )
+      return "Rentang tanggal tugas tidak valid.";
+    if (
+      !t.milestoneIds.length ||
+      t.milestoneIds.some((id) => !milestoneIds.has(id))
+    )
+      return "Setiap tugas harus terkait milestone yang tersedia.";
+    if (t.dependencies.some((id) => !tasks.has(id)))
+      return "Dependensi mengacu ke tugas yang tidak tersedia.";
+    if (
+      t.scenarioDates &&
+      Object.values(t.scenarioDates).some(
+        (d) =>
+          !isCalendarDate(d.dueDate) ||
+          (d.startDate !== undefined &&
+            (!isCalendarDate(d.startDate) || d.startDate > d.dueDate)),
+      )
+    )
+      return "Jadwal skenario tugas tidak valid.";
+  }
+  const visited = new Set<string>();
+  const visiting = new Set<string>();
+  function cyclic(id: string): boolean {
+    if (visiting.has(id)) return true;
+    if (visited.has(id)) return false;
+    visiting.add(id);
+    if (tasks.get(id)!.dependencies.some(cyclic)) return true;
+    visiting.delete(id);
+    visited.add(id);
+    return false;
+  }
+  if (plan.tasks.some((t) => cyclic(t.id)))
+    return "Dependensi melingkar tidak diperbolehkan.";
+  return null;
+}
+
+/** Validate unknown storage without silently discarding planning fields. */
+export function isPlanningData(raw: unknown): raw is PlanningData {
+  if (!raw || typeof raw !== "object") return false;
+  const p = raw as PlanningData;
+  if (!Array.isArray(p.milestones) || !Array.isArray(p.tasks)) return false;
+  if (p.templateId !== undefined && p.templateId !== "wedding") return false;
+  if (p.scenarioId !== undefined && !["march", "may"].includes(p.scenarioId))
+    return false;
+  const optionalStrings = (o: object, keys: string[]) =>
+    keys.every(
+      (k) => !(k in o) || typeof (o as Record<string, unknown>)[k] === "string",
+    );
+  try {
+    if (
+      p.milestones.some(
+        (m) =>
+          !m ||
+          !Array.isArray(m.definitionOfDone) ||
+          m.definitionOfDone.some((d) => typeof d !== "string") ||
+          !optionalStrings(m, ["description", "templateKey"]) ||
+          (m.templateKey !== undefined &&
+            !["M1", "M2", "M3", "M4"].includes(m.templateKey)) ||
+          (m.manuallyApproved !== undefined &&
+            typeof m.manuallyApproved !== "boolean"),
+      )
+    )
+      return false;
+    if (
+      p.tasks.some(
+        (t) =>
+          !t ||
+          !Array.isArray(t.milestoneIds) ||
+          !Array.isArray(t.dependencies) ||
+          !optionalStrings(t, [
+            "assignee",
+            "expectedOutput",
+            "notes",
+            "completedAt",
+          ]) ||
+          (t.scenarioDates && (!t.scenarioDates.march || !t.scenarioDates.may)),
+      )
+    )
+      return false;
+    return validatePlanning(p) === null;
+  } catch {
+    return false;
+  }
+}
+
+export function progress(tasks: PlanningTask[]): {
+  done: number;
+  total: number;
+  percent: number;
+} {
+  const done = tasks.filter((t) => t.status === "done").length;
+  return {
+    done,
+    total: tasks.length,
+    percent: tasks.length ? Math.round((done / tasks.length) * 100) : 0,
+  };
+}
+export function milestoneProgress(plan: PlanningData, milestoneId: string) {
+  return progress(
+    plan.tasks.filter((t) => t.milestoneIds.includes(milestoneId)),
+  );
+}
+export function milestoneStatus(
+  plan: PlanningData,
+  m: PlanningMilestone,
+): string {
+  const p = milestoneProgress(plan, m.id);
+  if (p.total > 0 && p.done === p.total)
+    return m.manuallyApproved ? "Selesai" : "Menunggu konfirmasi DoD";
+  return p.done ||
+    plan.tasks.some(
+      (t) => t.milestoneIds.includes(m.id) && t.status === "in_progress",
+    )
+    ? "Berjalan"
+    : "Belum dimulai";
+}
+export function blockedBy(
+  plan: PlanningData,
+  task: PlanningTask,
+): PlanningTask[] {
+  return plan.tasks.filter(
+    (t) => task.dependencies.includes(t.id) && t.status !== "done",
+  );
+}
+export function setTaskStatus(
+  plan: PlanningData,
+  id: string,
+  status: TaskStatus,
+): PlanningData {
+  return {
+    ...plan,
+    tasks: plan.tasks.map((t) => {
+      if (t.id !== id) return t;
+      const { completedAt: previous, ...rest } = t;
+      return status === "done"
+        ? { ...rest, status, completedAt: previous || todayDate() }
+        : { ...rest, status };
+    }),
+  };
+}
+export function removeTask(plan: PlanningData, id: string): PlanningData {
+  return {
+    ...plan,
+    tasks: plan.tasks
+      .filter((t) => t.id !== id)
+      .map((t) => ({
+        ...t,
+        dependencies: t.dependencies.filter((d) => d !== id),
+      })),
+  };
+}
+export function removeMilestone(plan: PlanningData, id: string): PlanningData {
+  const removed = new Set(
+    plan.tasks
+      .filter((t) => t.milestoneIds.length === 1 && t.milestoneIds.includes(id))
+      .map((t) => t.id),
+  );
+  return {
+    ...plan,
+    milestones: plan.milestones.filter((m) => m.id !== id),
+    tasks: plan.tasks
+      .filter((t) => !removed.has(t.id))
+      .map((t) => ({
+        ...t,
+        milestoneIds: t.milestoneIds.filter((m) => m !== id),
+        dependencies: t.dependencies.filter((d) => !removed.has(d)),
+      })),
+  };
+}
+export function weeklyPlan(plan: PlanningData) {
+  const dates = [
+    plan.targetDate,
+    ...plan.milestones.map((m) => m.startDate),
+    ...plan.tasks.map((t) => t.startDate || t.dueDate),
+  ].sort();
+  const start = mondayOf(dates[0]);
+  const end = [
+    plan.targetDate,
+    ...plan.milestones.map((m) => m.endDate),
+    ...plan.tasks.map((t) => t.dueDate),
+  ]
+    .sort()
+    .at(-1)!;
+  const count = Math.floor((dayNumber(end) - dayNumber(start)) / 7) + 1;
+  // Each task belongs once, to its due week; overdue is an additional explicit section.
+  return Array.from({ length: count }, (_, i) => {
+    const from = addDays(start, i * 7);
+    const to = addDays(from, 6);
+    return {
+      number: i + 1,
+      startDate: from,
+      endDate: to > end ? end : to,
+      tasks: plan.tasks.filter((t) => t.dueDate >= from && t.dueDate <= to),
+    };
+  });
+}
+export function planningStages(plan: PlanningData): Stage[] {
+  return plan.milestones.map((m) => ({
+    id: m.id,
+    name: `${m.name} · ${milestoneProgress(plan, m.id).percent}%`,
+    items: plan.tasks
+      .filter((t) => t.milestoneIds.includes(m.id))
+      .map((t) => ({
+        id: `${m.id}-${t.id}`,
+        text: t.title,
+        done: t.status === "done",
+        desc: [
+          formatDate(t.dueDate),
+          t.assignee,
+          t.expectedOutput,
+          blockedBy(plan, t).length ? "Menunggu dependensi" : "",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      })),
+  }));
+}

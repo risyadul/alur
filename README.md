@@ -20,6 +20,7 @@ npm run dev      # http://localhost:3000
 npm run build    # build produksi
 npx tsc --noEmit # typecheck
 npx eslint .     # lint
+npm test         # tes planning, persistensi, dan mutation Convex
 ```
 
 ## Stack
@@ -30,10 +31,11 @@ npx eslint .     # lint
 | Bahasa | TypeScript | — |
 | Styling | Tailwind CSS v4 | konfigurasi CSS-first (`@theme`) menerima token PRD apa adanya |
 | Kanvas peta | dibangun sendiri | PRD §14 — pustaka graf generik akan menghapus identitas visualnya |
-| Persistensi | `localStorage` | v1 tidak butuh backend (PRD §9) |
+| Persistensi | Convex + fallback `localStorage` | Convex aktif ketika `NEXT_PUBLIC_CONVEX_URL` terisi; data lokal tetap dapat diimpor |
 | Ekspor PNG | `html-to-image` | merender DOM yang sesungguhnya, jadi gambar tidak bisa menyimpang dari layar |
 
-Aplikasi ini sepenuhnya berjalan di klien; `/` ter-prerender statis dan tidak ada kode server.
+UI aplikasi berjalan di klien; `/` ter-prerender statis. Convex menangani persistensi
+dan kolaborasi Standard Flow ketika backend dikonfigurasi.
 
 ## Struktur
 
@@ -93,8 +95,40 @@ pointer dipertahankan hanya untuk Chrome/Android/Firefox yang tak mengekspos `Ge
   jadi `stroke-green` dkk. akan hilang di gambar hasil ekspor. Warnanya dibaca dari CSS
   variable saat runtime — lihat `lib/map-colors.ts`. **Jangan** ganti kembali ke kelas CSS.
 
-## Belum ada
+## Planning Flow
 
-Test otomatis. Alur utama sudah diverifikasi end-to-end dengan Playwright (buat alur →
-tambah tahap & isi → tambah deskripsi → peta → zoom/pan/lipat → reload), tapi skripnya belum
-dijadikan test suite di repo ini.
+Pilih **Buat alur → Planning**. Pilihan awal adalah **Susun sendiri**: isi tanggal
+target, lalu tambahkan milestone dan tugas dengan nama serta jadwal yang kamu
+tentukan. **Persiapan pernikahan** tersedia sebagai template opsional. Target dapat
+diubah melalui **Ubah target** di ringkasan; jadwal tugas tidak otomatis bergeser.
+Alur Standard yang sudah tersimpan tetap memakai Susun dan Peta seperti sebelumnya.
+
+Planning memiliki Ringkasan, Susun, Peta, Timeline bulanan/mingguan, dan checklist
+Mingguan. Milestone boleh tumpang tindih. Tugas disimpan sekali, lalu progres dan
+semua tampilan dihitung dari data tersebut. Satu tugas dapat terkait beberapa
+milestone; progres keseluruhan menghitungnya sekali. Konfirmasi Definition of Done
+terpisah dari penyelesaian tugas. Dependensi melingkar dan referensi yang hilang
+ditolak di editor maupun backend.
+
+Checklist mengelompokkan tugas berdasarkan **minggu tenggat** (Senin–Minggu), bukan
+minggu saat tugas dicentang. Tugas terlambat tetap di minggu asal dan muncul lagi di
+bagian Terlambat. Tanggal disimpan sebagai `YYYY-MM-DD` agar tidak bergeser zona waktu.
+PIC berupa teks bebas.
+
+Template pernikahan menyediakan empat milestone dan 31 tugas dengan skenario
+27 Maret 2027 (20 minggu) atau 22 Mei 2027 (28 minggu). Empat minggu awal mengikuti
+requirement; tugas selanjutnya merupakan usulan dari cakupan milestone. Tanggal
+bukan janji temu atau batas administrasi yang sudah diverifikasi. Perubahan skenario
+memerlukan pratinjau dan tombol Terapkan, mempertahankan ID, status selesai, PIC,
+catatan, serta dependensi. Tugas tambahan tanpa jadwal skenario mempertahankan
+tanggalnya. Tanggal tugas template yang diedit disimpan untuk skenario aktif.
+
+Planning mengikuti penyimpanan aplikasi yang sudah ada: Convex jika dikonfigurasi,
+atau penyimpanan lokal berversi dengan snapshot cadangan dan salinan pemulihan data
+rusak (`alurflow:data:backup` / `alurflow:data:recovery`). Ekspor JSON tersedia dari
+header Planning. Belum ada impor file JSON atau kolaborasi khusus Planning.
+
+Jalankan `npm test` untuk tes model jadwal, progres, validasi, kompatibilitas data
+lama, pemulihan penyimpanan lokal, dan mutation Convex menggunakan backend in-memory.
+Pada mesin tanpa native SWC, jalankan `npm run dev -- --webpack` dan
+`npm run build -- --webpack`.

@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 import type { Stage } from "@/lib/types";
 import { MAP, computeMapLayout, type HeightMap } from "@/lib/map-layout";
@@ -7,11 +14,20 @@ import { useCamera } from "@/hooks/use-camera";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { Button } from "@/components/ui/Button";
 import { IconButton } from "@/components/ui/IconButton";
-import { Download, Fit, Fold, Minus, Plus, Unfold } from "@/components/ui/icons";
+import {
+  Download,
+  Fit,
+  Fold,
+  Minus,
+  Plus,
+  Unfold,
+} from "@/components/ui/icons";
 import { MapContent } from "./MapContent";
 
 type Props = {
   stages: Stage[];
+  sequential?: boolean;
+  onSelectStage?: (id: string) => void;
   flowName: string;
   onGoToSusun: () => void;
 };
@@ -29,20 +45,31 @@ function sameHeights(a: HeightMap, b: HeightMap): boolean {
 }
 
 /** Kanvas peta — baca-saja (PRD §6.4). Seluruh penyuntingan ada di tab Susun. */
-export function PetaCanvas({ stages, flowName, onGoToSusun }: Props) {
+export function PetaCanvas({
+  stages,
+  flowName,
+  onGoToSusun,
+  sequential,
+  onSelectStage,
+}: Props) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const exportRef = useRef<HTMLDivElement>(null);
   const hasFittedRef = useRef(false);
 
   const [heights, setHeights] = useState<HeightMap>({});
-  const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [isExporting, setIsExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
   const isReducedMotion = useReducedMotion();
 
-  const layout = useMemo(() => computeMapLayout(stages, heights), [stages, heights]);
+  const layout = useMemo(
+    () => computeMapLayout(stages, heights),
+    [stages, heights],
+  );
   const content = useMemo(
     () => ({ width: layout.width, height: layout.height }),
     [layout.width, layout.height],
@@ -101,6 +128,7 @@ export function PetaCanvas({ stages, flowName, onGoToSusun }: Props) {
     (stageId: string) => {
       // Seret ≠ ketuk — PRD §7.5.
       if (hasPannedRef.current) return;
+      onSelectStage?.(stageId);
       setCollapsedIds((prev) => {
         const next = new Set(prev);
         if (next.has(stageId)) next.delete(stageId);
@@ -108,7 +136,7 @@ export function PetaCanvas({ stages, flowName, onGoToSusun }: Props) {
         return next;
       });
     },
-    [hasPannedRef],
+    [hasPannedRef, onSelectStage],
   );
 
   const isAnyOpen = stages.some((s) => !collapsedIds.has(s.id));
@@ -158,7 +186,10 @@ export function PetaCanvas({ stages, flowName, onGoToSusun }: Props) {
   }
 
   return (
-    <div ref={viewportRef} className="map-viewport dot-canvas relative flex-1 overflow-hidden">
+    <div
+      ref={viewportRef}
+      className="map-viewport dot-canvas relative flex-1 overflow-hidden"
+    >
       <div
         ref={contentRef}
         className="absolute top-0 left-0 origin-top-left"
@@ -169,6 +200,7 @@ export function PetaCanvas({ stages, flowName, onGoToSusun }: Props) {
         }}
       >
         <MapContent
+          sequential={sequential}
           stages={stages}
           layout={layout}
           collapsedIds={collapsedIds}
@@ -206,7 +238,10 @@ export function PetaCanvas({ stages, flowName, onGoToSusun }: Props) {
       )}
 
       {/* Kontrol kamera — PRD §6.4 */}
-      <div data-camera-ignore className="absolute right-5 bottom-[76px] flex flex-col gap-2">
+      <div
+        data-camera-ignore
+        className="absolute right-5 bottom-[76px] flex flex-col gap-2"
+      >
         <IconButton variant="papan" label="Perbesar" onClick={zoomIn}>
           <Plus />
         </IconButton>
@@ -226,7 +261,10 @@ export function PetaCanvas({ stages, flowName, onGoToSusun }: Props) {
 
       {/* Pohon ekspor: di luar layar, hanya ada selama proses ekspor berjalan. */}
       {isExporting && (
-        <div className="pointer-events-none fixed top-0 left-[-99999px]" aria-hidden="true">
+        <div
+          className="pointer-events-none fixed top-0 left-[-99999px]"
+          aria-hidden="true"
+        >
           <div
             ref={exportRef}
             className="dot-canvas relative"
@@ -244,7 +282,12 @@ export function PetaCanvas({ stages, flowName, onGoToSusun }: Props) {
                 height: layout.height,
               }}
             >
-              <MapContent stages={stages} layout={layout} collapsedIds={NONE} />
+              <MapContent
+                sequential={sequential}
+                stages={stages}
+                layout={layout}
+                collapsedIds={NONE}
+              />
             </div>
           </div>
         </div>

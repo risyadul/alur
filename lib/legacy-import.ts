@@ -8,7 +8,10 @@ import { loadData } from "./storage";
  */
 const MIGRATED_KEY = "alurflow:migrated";
 
-export type LegacyFlow = Pick<Flow, "name" | "tujuan" | "createdAt" | "stages">;
+export type LegacyFlow = Pick<
+  Flow,
+  "name" | "tujuan" | "createdAt" | "stages" | "type" | "planning"
+>;
 
 /** Alur lama yang masih menunggu diimpor; kosong bila tak ada atau sudah ditandai. */
 export function loadPendingLegacyFlows(): LegacyFlow[] {
@@ -18,12 +21,15 @@ export function loadPendingLegacyFlows(): LegacyFlow[] {
   } catch {
     return [];
   }
-  return loadData().data.flows.map(({ name, tujuan, createdAt, stages }) => ({
-    name,
-    tujuan,
-    createdAt,
-    stages,
-  }));
+  return loadData().data.flows.map(
+    ({ name, tujuan, createdAt, stages, type, planning }) => ({
+      name,
+      tujuan,
+      createdAt,
+      stages,
+      ...(type === "planning" ? { type, planning } : {}),
+    }),
+  );
 }
 
 export function markLegacyImported(): void {

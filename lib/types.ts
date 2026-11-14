@@ -16,7 +16,7 @@ export interface Stage {
   items: Item[];
 }
 
-export interface Flow {
+interface FlowBase {
   id: string;
   _id?: string;
   name: string;
@@ -25,6 +25,18 @@ export interface Flow {
   createdAt: number;
   stages: Stage[];
 }
+
+export interface StandardFlow extends FlowBase {
+  type?: "standard";
+  planning?: never;
+}
+
+export interface PlanningFlow extends FlowBase {
+  type: "planning";
+  planning: import("./planning").PlanningData;
+}
+
+export type Flow = StandardFlow | PlanningFlow;
 
 export interface AlurData {
   flows: Flow[];

@@ -1,6 +1,7 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
-import { stageValidator } from "./schema";
+import { planningValidator, stageValidator } from "./schema";
+import { validatePlanning } from "../lib/planning";
 
 function createId(): string {
   return Math.random().toString(36).slice(2, 10);
@@ -28,15 +29,24 @@ export const create = mutation({
   args: {
     name: v.string(),
     tujuan: v.string(),
+    planning: v.optional(planningValidator),
   },
+  returns: v.id("flows"),
   handler: async (ctx, args) => {
     const name = args.name.trim();
     if (!name) throw new Error("Nama alur tidak boleh kosong");
+    if (args.planning) {
+      const error = validatePlanning(args.planning);
+      if (error) throw new Error(error);
+    }
     const id = await ctx.db.insert("flows", {
       name,
       tujuan: args.tujuan.trim(),
       createdAt: Date.now(),
       stages: [],
+      ...(args.planning
+        ? { type: "planning" as const, planning: args.planning }
+        : {}),
     });
     return id;
   },
@@ -259,6 +269,8 @@ const legacyFlowValidator = v.object({
   tujuan: v.string(),
   createdAt: v.number(),
   stages: v.array(stageValidator),
+  type: v.optional(v.union(v.literal("standard"), v.literal("planning"))),
+  planning: v.optional(planningValidator),
 });
 
 /**
@@ -276,6 +288,11 @@ export const importFlows = mutation({
 
     let inserted = 0;
     for (const flow of args.flows) {
+      if (flow.type === "planning") {
+        if (!flow.planning) throw new Error("Data planning tidak lengkap");
+        const error = validatePlanning(flow.planning);
+        if (error) throw new Error(error);
+      }
       const name = flow.name.trim();
       if (!name) continue;
       const key = `${name} ${flow.createdAt}`;
@@ -287,9 +304,27 @@ export const importFlows = mutation({
         tujuan: flow.tujuan.trim(),
         createdAt: flow.createdAt,
         stages: flow.stages,
+        ...(flow.type === "planning"
+          ? { type: flow.type, planning: flow.planning }
+          : {}),
       });
       inserted += 1;
     }
     return inserted;
+  },
+});
+
+/** Atomic planning save: all views read the same validated tasks. */
+export const savePlanning = mutation({
+  args: { id: v.id("flows"), planning: planningValidator },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const flow = await ctx.db.get(args.id);
+    if (!flow || flow.type !== "planning")
+      throw new Error("Planning tidak ditemukan");
+    const error = validatePlanning(args.planning);
+    if (error) throw new Error(error);
+    await ctx.db.patch(args.id, { planning: args.planning });
+    return null;
   },
 });
