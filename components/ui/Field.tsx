@@ -14,7 +14,7 @@ type Props = {
 
 /** Cincin fokus hijau — PRD §10 mensyaratkan fokus keyboard terlihat. */
 const FIELD_CLASS =
-  "min-h-11 min-w-0 w-full rounded-lg border border-[#8b857b] bg-surface px-3 text-base text-ink transition placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green sm:text-sm";
+  "t-body w-full rounded-[10px] border border-line bg-surface px-[13px] text-ink transition placeholder:text-muted focus:border-green focus:shadow-[0_0_0_3px_rgb(42_106_85/0.16)] focus:outline-none";
 
 export function Field({
   label,
@@ -27,7 +27,7 @@ export function Field({
   const id = useId();
 
   return (
-    <div className="flex min-w-0 flex-col gap-2">
+    <div className="flex flex-col gap-[7px]">
       <label htmlFor={id} className="t-label text-ink">
         {label}
       </label>
@@ -39,7 +39,7 @@ export function Field({
           placeholder={placeholder}
           rows={4}
           autoFocus={hasAutoFocus}
-          className={`${FIELD_CLASS} resize-y py-2`}
+          className={`${FIELD_CLASS} resize-none py-[11px]`}
         />
       ) : (
         <input

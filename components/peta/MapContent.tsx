@@ -1,18 +1,11 @@
 import { Fragment } from "react";
 import type { Stage } from "@/lib/types";
-import {
-  MAP,
-  descKey,
-  itemKey,
-  stageRole,
-  type MapLayout,
-} from "@/lib/map-layout";
+import { MAP, descKey, itemKey, stageRole, type MapLayout } from "@/lib/map-layout";
 import { MapEdges } from "./MapEdges";
 import { DescNode, ItemNode, StageNode } from "./MapNodes";
 
 type Props = {
   stages: Stage[];
-  sequential?: boolean;
   layout: MapLayout;
   collapsedIds: ReadonlySet<string>;
   /** Dibiarkan kosong saat dipakai pohon ekspor — di sana peta tidak interaktif. */
@@ -25,20 +18,10 @@ type Props = {
  * ekspor tersembunyi — supaya gambar hasil ekspor tidak mungkin menyimpang dari
  * apa yang tergambar di layar.
  */
-export function MapContent({
-  stages,
-  layout,
-  collapsedIds,
-  onToggleStage,
-  sequential,
-}: Props) {
+export function MapContent({ stages, layout, collapsedIds, onToggleStage }: Props) {
   return (
     <>
-      <MapEdges
-        sequential={sequential}
-        layout={layout}
-        collapsedIds={collapsedIds}
-      />
+      <MapEdges layout={layout} collapsedIds={collapsedIds} />
 
       {stages.map((stage, i) => {
         const sl = layout.stages[i];
@@ -78,10 +61,7 @@ export function MapContent({
                 if (!row) return null;
                 return (
                   <Fragment key={item.id}>
-                    <div
-                      className="absolute"
-                      style={{ left: sl.itemX, top: row.itemY }}
-                    >
+                    <div className="absolute" style={{ left: sl.itemX, top: row.itemY }}>
                       <ItemNode
                         text={item.text}
                         isDone={item.done}
@@ -89,14 +69,8 @@ export function MapContent({
                       />
                     </div>
                     {row.hasDesc && (
-                      <div
-                        className="absolute"
-                        style={{ left: sl.descX, top: row.descY }}
-                      >
-                        <DescNode
-                          text={item.desc}
-                          measureKey={descKey(item.id)}
-                        />
+                      <div className="absolute" style={{ left: sl.descX, top: row.descY }}>
+                        <DescNode text={item.desc} measureKey={descKey(item.id)} />
                       </div>
                     )}
                   </Fragment>

@@ -4,7 +4,6 @@ import { useMemo } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { validatePlanning, type PlanningData } from "@/lib/planning";
 import type { Flow } from "@/lib/types";
 import type { LegacyFlow } from "@/lib/legacy-import";
 import { useFlows as useLocalFlows } from "./use-flows";
@@ -33,8 +32,7 @@ export function useFlowsConvex() {
   const local = useLocalFlows();
 
   // Query & Mutations dari Convex
-  const rawFlows = useQuery(api.flows.list, isConvexEnabled ? {} : "skip");
-  const mutateSavePlanning = useMutation(api.flows.savePlanning);
+  const rawFlows = useQuery(api.flows.list);
   const mutateCreate = useMutation(api.flows.create);
   const mutateUpdateFlow = useMutation(api.flows.updateFlow);
   const mutateRemoveFlow = useMutation(api.flows.removeFlow);
@@ -51,19 +49,18 @@ export function useFlowsConvex() {
   const flows: Flow[] = useMemo(() => {
     if (!isConvexEnabled) return local.data.flows;
     if (!rawFlows) return [];
-    return rawFlows.map((f): Flow => {
-      const base = {
+    // Hide existing planning-type documents kept in Convex so the standard UI
+    // never renders them as empty flows or mutates them via Susun.
+    return rawFlows
+      .filter((f) => f.type !== "planning")
+      .map((f) => ({
         id: f._id,
         _id: f._id,
         name: f.name,
         tujuan: f.tujuan,
         createdAt: f.createdAt,
         stages: f.stages,
-      };
-      return f.type === "planning" && f.planning
-        ? { ...base, type: "planning", planning: f.planning }
-        : base;
-    });
+      }));
   }, [rawFlows, local.data.flows]);
 
   if (!isConvexEnabled) {
@@ -71,43 +68,20 @@ export function useFlowsConvex() {
       flows: local.data.flows,
       isLoaded: local.isLoaded,
       isRealtime: false,
-      storageStatus: local.storageStatus,
-      createFlow: async (
-        name: string,
-        tujuan: string,
-        planning?: PlanningData,
-      ): Promise<string> => {
-        if (planning) {
-          const error = validatePlanning(planning);
-          if (error) throw new Error(error);
-        }
+      createFlow: async (name: string, tujuan: string): Promise<string> => {
         const id = Math.random().toString(36).slice(2, 10);
-        const base = {
-          id,
-          name: name.trim(),
-          tujuan: tujuan.trim(),
-          createdAt: Date.now(),
-          stages: [],
-        };
         local.update((d) =>
-          addFlow(d, planning ? { ...base, type: "planning", planning } : base),
+          addFlow(d, {
+            id,
+            name: name.trim(),
+            tujuan: tujuan.trim(),
+            createdAt: Date.now(),
+            stages: [],
+          }),
         );
         return id;
       },
-      savePlanning: async (flowId: string, planning: PlanningData) => {
-        const error = validatePlanning(planning);
-        if (error) throw new Error(error);
-        local.update((d) => ({
-          ...d,
-          flows: d.flows.map((f) =>
-            f.id === flowId && f.type === "planning" ? { ...f, planning } : f,
-          ),
-        }));
-      },
-      updateFlow: async (
-        flowId: string,
-        patch: { name: string; tujuan: string },
-      ) => {
+      updateFlow: async (flowId: string, patch: { name: string; tujuan: string }) => {
         local.update((d) => updateFlow(d, flowId, patch));
       },
       removeFlow: async (flowId: string) => {
@@ -128,11 +102,7 @@ export function useFlowsConvex() {
       addItem: async (flowId: string, stageId: string, text: string) => {
         local.update((d) => addItem(d, flowId, stageId, text));
       },
-      toggleItemDone: async (
-        flowId: string,
-        stageId: string,
-        itemId: string,
-      ) => {
+      toggleItemDone: async (flowId: string, stageId: string, itemId: string) => {
         local.update((d) => toggleItemDone(d, flowId, stageId, itemId));
       },
       updateItem: async (
@@ -155,26 +125,11 @@ export function useFlowsConvex() {
     flows,
     isLoaded: rawFlows !== undefined,
     isRealtime: true,
-    storageStatus: "persisted" as const,
-    savePlanning: async (flowId: string, planning: PlanningData) => {
-      await mutateSavePlanning({ id: flowId as Id<"flows">, planning });
-    },
-    createFlow: async (
-      name: string,
-      tujuan: string,
-      planning?: PlanningData,
-    ): Promise<string> => {
-      const id = await mutateCreate({
-        name,
-        tujuan,
-        ...(planning ? { planning } : {}),
-      });
+    createFlow: async (name: string, tujuan: string): Promise<string> => {
+      const id = await mutateCreate({ name, tujuan });
       return id;
     },
-    updateFlow: async (
-      flowId: string,
-      patch: { name: string; tujuan: string },
-    ) => {
+    updateFlow: async (flowId: string, patch: { name: string; tujuan: string }) => {
       await mutateUpdateFlow({
         id: flowId as Id<"flows">,
         name: patch.name,
@@ -194,21 +149,13 @@ export function useFlowsConvex() {
       await mutateRemoveStage({ flowId: flowId as Id<"flows">, stageId });
     },
     moveStage: async (flowId: string, stageId: string, direction: -1 | 1) => {
-      await mutateMoveStage({
-        flowId: flowId as Id<"flows">,
-        stageId,
-        direction,
-      });
+      await mutateMoveStage({ flowId: flowId as Id<"flows">, stageId, direction });
     },
     addItem: async (flowId: string, stageId: string, text: string) => {
       await mutateAddItem({ flowId: flowId as Id<"flows">, stageId, text });
     },
     toggleItemDone: async (flowId: string, stageId: string, itemId: string) => {
-      await mutateToggleItemDone({
-        flowId: flowId as Id<"flows">,
-        stageId,
-        itemId,
-      });
+      await mutateToggleItemDone({ flowId: flowId as Id<"flows">, stageId, itemId });
     },
     updateItem: async (
       flowId: string,
@@ -225,11 +172,7 @@ export function useFlowsConvex() {
       });
     },
     removeItem: async (flowId: string, stageId: string, itemId: string) => {
-      await mutateRemoveItem({
-        flowId: flowId as Id<"flows">,
-        stageId,
-        itemId,
-      });
+      await mutateRemoveItem({ flowId: flowId as Id<"flows">, stageId, itemId });
     },
     /** Memindahkan alur lama dari localStorage ke Convex; mengembalikan jumlah yang masuk. */
     importFlows: async (flows: LegacyFlow[]): Promise<number> => {

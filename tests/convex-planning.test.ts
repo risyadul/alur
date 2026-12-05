@@ -2,18 +2,52 @@ import { convexTest } from "convex-test";
 import { describe, expect, it } from "vitest";
 import schema from "../convex/schema";
 import { api } from "../convex/_generated/api";
-import {
-  createWeddingPlanning,
-  proposeScenario,
-} from "../lib/planning-template";
-import { setTaskStatus } from "../lib/planning";
+import type { PlanningData } from "../lib/planning";
 
 const modules = {
   "../convex/flows.ts": () => import("../convex/flows"),
   "../convex/_generated/server.ts": () => import("../convex/_generated/server"),
 };
-describe("Convex planning persistence", () => {
-  it("keeps standard flow mutations compatible", async () => {
+
+function makePlanning(): PlanningData {
+  return {
+    schemaVersion: 1,
+    targetDate: "2027-03-27",
+    milestones: [
+      {
+        id: "m1",
+        name: "Persiapan awal",
+        startDate: "2026-11-09",
+        endDate: "2026-12-20",
+        definitionOfDone: ["Checklist selesai"],
+      },
+    ],
+    tasks: [
+      {
+        id: "t1",
+        title: "Susun daftar",
+        milestoneIds: ["m1"],
+        priority: "P0",
+        status: "todo",
+        startDate: "2026-11-09",
+        dueDate: "2026-11-15",
+        dependencies: [],
+      },
+      {
+        id: "t2",
+        title: "Konfirmasi jadwal",
+        milestoneIds: ["m1"],
+        priority: "P1",
+        status: "todo",
+        dueDate: "2026-12-01",
+        dependencies: ["t1"],
+      },
+    ],
+  };
+}
+
+describe("Convex backend compatibility (kept planning schema & mutations)", () => {
+  it("keeps standard flow mutations compatible alongside planning schema", async () => {
     const t = convexTest(schema, modules);
     const id = await t.mutation(api.flows.create, {
       name: "Existing",
@@ -28,33 +62,34 @@ describe("Convex planning persistence", () => {
     await expect(
       t.mutation(api.flows.savePlanning, {
         id,
-        planning: createWeddingPlanning(),
+        planning: makePlanning(),
       }),
     ).rejects.toThrow(/tidak ditemukan/);
   });
-  it("persists planning completion through scenario changes and reads", async () => {
+
+  it("persists and reads planning flows without breaking list queries", async () => {
     const t = convexTest(schema, modules);
-    const planning = createWeddingPlanning("march");
+    const planning = makePlanning();
     const id = await t.mutation(api.flows.create, {
       name: "Planning",
       tujuan: "Goal",
       planning,
     });
-    const changed = proposeScenario(
-      setTaskStatus(planning, "shared-1", "done"),
-      "may",
-    );
-    await t.mutation(api.flows.savePlanning, { id, planning: changed });
+    const updated = structuredClone(planning);
+    updated.tasks[0].status = "done";
+    updated.tasks[0].completedAt = "2026-11-12";
+    await t.mutation(api.flows.savePlanning, { id, planning: updated });
     const flow = await t.query(api.flows.get, { id });
     expect(flow?.type).toBe("planning");
-    expect(flow?.planning).toEqual(changed);
+    expect(flow?.planning).toEqual(updated);
     expect((await t.query(api.flows.list))[0].planning?.tasks[0].status).toBe(
       "done",
     );
   });
+
   it("rejects invalid or cyclic plans atomically", async () => {
     const t = convexTest(schema, modules);
-    const planning = createWeddingPlanning();
+    const planning = makePlanning();
     const id = await t.mutation(api.flows.create, {
       name: "Planning",
       tujuan: "",
@@ -67,6 +102,7 @@ describe("Convex planning persistence", () => {
       t.mutation(api.flows.savePlanning, { id, planning: cyclic }),
     ).rejects.toThrow(/melingkar/);
     expect((await t.query(api.flows.get, { id }))?.planning).toEqual(planning);
+
     const invalid = structuredClone(planning);
     invalid.milestones[0].endDate = "2020-01-01";
     await expect(
@@ -78,18 +114,37 @@ describe("Convex planning persistence", () => {
     ).rejects.toThrow(/Tanggal/);
     expect(await t.query(api.flows.list)).toHaveLength(1);
   });
-  it("imports planning from local storage without losing completion", async () => {
+
+  it("imports both standard and planning flows idempotently", async () => {
     const t = convexTest(schema, modules);
-    const flow = {
-      name: "Imported",
-      tujuan: "",
+    const standardFlow = {
+      name: "Standard Imported",
+      tujuan: "Goal",
       createdAt: 1,
+      stages: [],
+    };
+    const planningFlow = {
+      name: "Planning Imported",
+      tujuan: "",
+      createdAt: 2,
       type: "planning" as const,
       stages: [],
-      planning: setTaskStatus(createWeddingPlanning(), "shared-1", "done"),
+      planning: makePlanning(),
     };
-    expect(await t.mutation(api.flows.importFlows, { flows: [flow] })).toBe(1);
-    expect(await t.mutation(api.flows.importFlows, { flows: [flow] })).toBe(0);
-    expect((await t.query(api.flows.list))[0].planning).toEqual(flow.planning);
+    expect(
+      await t.mutation(api.flows.importFlows, {
+        flows: [standardFlow, planningFlow],
+      }),
+    ).toBe(2);
+    expect(
+      await t.mutation(api.flows.importFlows, {
+        flows: [standardFlow, planningFlow],
+      }),
+    ).toBe(0);
+    const all = await t.query(api.flows.list);
+    expect(all).toHaveLength(2);
+    expect(all.find((f) => f.type === "planning")?.planning).toEqual(
+      planningFlow.planning,
+    );
   });
 });

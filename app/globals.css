@@ -8,7 +8,7 @@
   --color-paper: #f4f2ec;
   --color-surface: #fcfbf7;
   --color-ink: #201e1a;
-  --color-muted: #69645c;
+  --color-muted: #78736b;
   --color-line: #e4dfd5;
   --color-line-2: #ede9e1;
   --color-green: #2a6a55;
@@ -43,25 +43,6 @@ body {
   -webkit-font-smoothing: antialiased;
   /* Kanvas peta menangani gesturnya sendiri; cegah bounce-scroll di iOS. */
   overscroll-behavior: none;
-}
-
-/* Keep calendar selection in the form instead of the browser's native popup. */
-.planning-date-input::-webkit-calendar-picker-indicator {
-  display: none;
-}
-
-.planning-date-field:has([data-calendar]) {
-  grid-column: 1 / -1;
-}
-
-@layer base {
-  :is(a[href], button, summary, select, label[for], label:has(input[type="checkbox"]), input[type="checkbox"], input[type="radio"], [role="tab"]):not(:disabled):not([aria-disabled="true"]) {
-    cursor: pointer;
-  }
-  :is(button, input, select, textarea):disabled,
-  [aria-disabled="true"] {
-    cursor: not-allowed;
-  }
 }
 
 /*

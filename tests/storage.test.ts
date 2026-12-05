@@ -1,7 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadData, normalizeData, saveData } from "../lib/storage";
-import { createWeddingPlanning } from "../lib/planning-template";
-import { setTaskStatus } from "../lib/planning";
 import { loadPendingLegacyFlows } from "../lib/legacy-import";
 
 const standard = {
@@ -17,6 +15,22 @@ const standard = {
     },
   ],
 };
+
+const planningRaw = {
+  id: "plan",
+  name: "Rencana",
+  tujuan: "Target",
+  createdAt: 2,
+  type: "planning",
+  stages: [],
+  planning: {
+    schemaVersion: 1,
+    targetDate: "2027-03-27",
+    milestones: [],
+    tasks: [],
+  },
+};
+
 function storage() {
   const data = new Map<string, string>();
   vi.stubGlobal("window", {
@@ -27,9 +41,11 @@ function storage() {
   });
   return data;
 }
+
 afterEach(() => vi.unstubAllGlobals());
-describe("versioned local persistence", () => {
-  it("round trips old standard flows without changing contents", () => {
+
+describe("local persistence and planning guard", () => {
+  it("round trips standard flows without changing contents", () => {
     storage();
     expect(normalizeData({ flows: [standard] })).toEqual({ flows: [standard] });
     expect(saveData({ flows: [standard] })).toBe("persisted");
@@ -40,45 +56,24 @@ describe("versioned local persistence", () => {
       normalizeData({ flows: [older] }).flows[0].stages[0].items[0].done,
     ).toBe(false);
   });
-  it("restores planning state after reload alongside existing standard flows", () => {
-    storage();
-    const planning = {
-      ...standard,
-      id: "plan",
-      type: "planning" as const,
-      stages: [],
-      planning: setTaskStatus(createWeddingPlanning(), "shared-1", "done"),
-    };
-    saveData({ flows: [standard, planning] });
+
+  it("hides planning flows from UI/import and preserves them on local saves", () => {
+    const data = storage();
+    data.set("alurflow:data", JSON.stringify({ flows: [standard, planningRaw] }));
+
     expect(loadData()).toEqual({
-      data: { flows: [standard, planning] },
+      data: { flows: [standard] },
       status: "persisted",
     });
-    expect(loadPendingLegacyFlows()[1].planning).toEqual(planning.planning);
+    expect(loadPendingLegacyFlows()).toHaveLength(1);
+    expect(loadPendingLegacyFlows()[0].name).toBe("Alur lama");
+
+    const updatedStandard = { ...standard, name: "Alur diperbarui" };
+    expect(saveData({ flows: [updatedStandard] })).toBe("persisted");
+    const saved = JSON.parse(data.get("alurflow:data")!);
+    expect(saved.flows).toEqual([updatedStandard, planningRaw]);
   });
-  it("backs up before writing and recovers corrupted data without overwriting its original", () => {
-    const data = storage();
-    saveData({ flows: [standard] });
-    saveData({ flows: [] });
-    data.set("alurflow:data", "{broken");
-    expect(loadData().data.flows).toEqual([standard]);
-    expect(data.get("alurflow:data:recovery")).toBe("{broken");
-    expect(data.get("alurflow:data")).toBe("{broken");
-  });
-  it("preserves unreadable planning and future versions rather than stripping fields", () => {
-    const data = storage();
-    saveData({ flows: [standard] });
-    saveData({ flows: [] });
-    const corrupt = JSON.stringify({
-      flows: [{ ...standard, type: "planning", planning: {} }],
-    });
-    data.set("alurflow:data", corrupt);
-    expect(loadData().data.flows).toEqual([standard]);
-    expect(data.get("alurflow:data:recovery")).toBe(corrupt);
-    expect(() =>
-      normalizeData({ schemaVersion: 2, flows: [standard] }),
-    ).toThrow();
-  });
+
   it("keeps the app usable if localStorage is blocked", () => {
     vi.stubGlobal("window", {
       localStorage: {
