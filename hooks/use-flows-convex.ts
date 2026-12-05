@@ -16,6 +16,7 @@ import {
   removeItem,
   removeStage,
   renameStage,
+  selectStandardConvexFlows,
   toggleItemDone,
   updateFlow,
   updateItem,
@@ -32,7 +33,7 @@ export function useFlowsConvex() {
   const local = useLocalFlows();
 
   // Query & Mutations dari Convex
-  const rawFlows = useQuery(api.flows.list);
+  const rawFlows = useQuery(api.flows.list, isConvexEnabled ? {} : "skip");
   const mutateCreate = useMutation(api.flows.create);
   const mutateUpdateFlow = useMutation(api.flows.updateFlow);
   const mutateRemoveFlow = useMutation(api.flows.removeFlow);
@@ -49,18 +50,7 @@ export function useFlowsConvex() {
   const flows: Flow[] = useMemo(() => {
     if (!isConvexEnabled) return local.data.flows;
     if (!rawFlows) return [];
-    // Hide existing planning-type documents kept in Convex so the standard UI
-    // never renders them as empty flows or mutates them via Susun.
-    return rawFlows
-      .filter((f) => f.type !== "planning")
-      .map((f) => ({
-        id: f._id,
-        _id: f._id,
-        name: f.name,
-        tujuan: f.tujuan,
-        createdAt: f.createdAt,
-        stages: f.stages,
-      }));
+    return selectStandardConvexFlows(rawFlows);
   }, [rawFlows, local.data.flows]);
 
   if (!isConvexEnabled) {

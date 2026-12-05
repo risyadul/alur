@@ -186,3 +186,32 @@ export function createSubmitGuard() {
     },
   };
 }
+
+export interface ConvexFlowRecord {
+  _id: string;
+  name: string;
+  tujuan: string;
+  createdAt: number;
+  stages: Stage[];
+  type?: "standard" | "planning";
+}
+
+/**
+ * Filter and map Convex flow documents for the standard UI.
+ * Existing planning-type documents stay untouched in Convex and are omitted so
+ * the standard UI never renders them as empty flows or mutates them via Susun.
+ */
+export function selectStandardConvexFlows(
+  rawFlows: readonly ConvexFlowRecord[],
+): Flow[] {
+  return rawFlows
+    .filter((f) => f.type !== "planning")
+    .map((f) => ({
+      id: f._id,
+      _id: f._id,
+      name: f.name,
+      tujuan: f.tujuan,
+      createdAt: f.createdAt,
+      stages: f.stages,
+    }));
+}

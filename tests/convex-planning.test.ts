@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import schema from "../convex/schema";
 import { api } from "../convex/_generated/api";
 import type { PlanningData } from "../lib/planning";
+import { selectStandardConvexFlows } from "../lib/flow-ops";
 
 const modules = {
   "../convex/flows.ts": () => import("../convex/flows"),
@@ -146,5 +147,38 @@ describe("Convex backend compatibility (kept planning schema & mutations)", () =
     expect(all.find((f) => f.type === "planning")?.planning).toEqual(
       planningFlow.planning,
     );
+  });
+
+  it("filters planning flows out of the Convex list for the standard UI", async () => {
+    const t = convexTest(schema, modules);
+    const standardId = await t.mutation(api.flows.create, {
+      name: "Standard Flow",
+      tujuan: "Goal",
+    });
+    const planningId = await t.mutation(api.flows.create, {
+      name: "Planning Flow",
+      tujuan: "Plan",
+      planning: makePlanning(),
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.insert("flows", {
+        name: "Explicit Standard",
+        tujuan: "Goal 2",
+        createdAt: 10,
+        stages: [],
+        type: "standard",
+      });
+    });
+
+    const rawFlows = await t.query(api.flows.list);
+    expect(rawFlows).toHaveLength(3);
+
+    const visible = selectStandardConvexFlows(rawFlows);
+    expect(visible.map((f) => f.name)).toEqual([
+      "Explicit Standard",
+      "Standard Flow",
+    ]);
+    expect(visible.some((f) => f.id === standardId)).toBe(true);
+    expect(visible.some((f) => f.id === planningId)).toBe(false);
   });
 });
