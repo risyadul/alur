@@ -72,6 +72,50 @@ describe("local persistence and planning guard", () => {
     expect(saveData({ flows: [updatedStandard] })).toBe("persisted");
     const saved = JSON.parse(data.get("alurflow:data")!);
     expect(saved.flows).toEqual([updatedStandard, planningRaw]);
+    const backedUp = JSON.parse(data.get("alurflow:data:backup")!);
+    expect(backedUp.flows).toEqual([standard, planningRaw]);
+  });
+
+  it("backs up before writing and recovers corrupted data without overwriting its original", () => {
+    const data = storage();
+    saveData({ flows: [standard] });
+    saveData({ flows: [] });
+    data.set("alurflow:data", "{broken");
+
+    expect(loadData()).toEqual({
+      data: { flows: [standard] },
+      status: "memory",
+    });
+    expect(data.get("alurflow:data:recovery")).toBe("{broken");
+    expect(data.get("alurflow:data")).toBe("{broken");
+  });
+
+  it("retains raw corrupt JSON containing planning records and preserves backup planning flows on subsequent save", () => {
+    const data = storage();
+    data.set("alurflow:data", JSON.stringify({ flows: [standard, planningRaw] }));
+    saveData({ flows: [standard] });
+
+    const corruptWithPlanning = `{"flows":[${JSON.stringify(planningRaw)},{broken`;
+    data.set("alurflow:data", corruptWithPlanning);
+
+    expect(loadData()).toEqual({
+      data: { flows: [standard] },
+      status: "memory",
+    });
+    expect(data.get("alurflow:data:recovery")).toBe(corruptWithPlanning);
+    expect(data.get("alurflow:data")).toBe(corruptWithPlanning);
+    expect(JSON.parse(data.get("alurflow:data:backup")!).flows).toEqual([
+      standard,
+      planningRaw,
+    ]);
+
+    const updatedStandard = { ...standard, name: "Pulih" };
+    expect(saveData({ flows: [updatedStandard] })).toBe("persisted");
+    expect(data.get("alurflow:data:recovery")).toBe(corruptWithPlanning);
+    expect(JSON.parse(data.get("alurflow:data")!).flows).toEqual([
+      updatedStandard,
+      planningRaw,
+    ]);
   });
 
   it("keeps the app usable if localStorage is blocked", () => {

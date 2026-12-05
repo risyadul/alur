@@ -3,6 +3,8 @@ import { createId } from "./id";
 
 /** PRD §9 — satu kunci berisi seluruh larik flows sebagai JSON. */
 const STORAGE_KEY = "alurflow:data";
+const BACKUP_KEY = `${STORAGE_KEY}:backup`;
+const RECOVERY_KEY = `${STORAGE_KEY}:recovery`;
 
 /**
  * `persisted` = perubahan tersimpan permanen.
@@ -73,6 +75,22 @@ export function normalizeData(raw: unknown): AlurData {
   };
 }
 
+function extractPlanningFlows(parsed: unknown): unknown[] {
+  if (!isRecord(parsed) || !Array.isArray(parsed.flows)) return [];
+  return parsed.flows.filter(
+    (flow) => isRecord(flow) && flow.type === "planning",
+  );
+}
+
+function readBackupPlanningFlows(): unknown[] {
+  try {
+    const backup = window.localStorage.getItem(BACKUP_KEY);
+    return backup ? extractPlanningFlows(JSON.parse(backup)) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function loadData(): { data: AlurData; status: StorageStatus } {
   if (typeof window === "undefined") {
     return { data: EMPTY_DATA, status: "memory" };
@@ -80,31 +98,38 @@ export function loadData(): { data: AlurData; status: StorageStatus } {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return { data: EMPTY_DATA, status: "persisted" };
-    return { data: normalizeData(JSON.parse(raw)), status: "persisted" };
+    try {
+      return { data: normalizeData(JSON.parse(raw)), status: "persisted" };
+    } catch {
+      // Retain the unreadable original (including any planning records) and recover the last valid snapshot.
+      window.localStorage.setItem(RECOVERY_KEY, raw);
+      const backup = window.localStorage.getItem(BACKUP_KEY);
+      return {
+        data: backup ? normalizeData(JSON.parse(backup)) : EMPTY_DATA,
+        status: "memory",
+      };
+    }
   } catch {
     // JSON rusak atau localStorage diblokir — jangan kosongkan layar, jalan terus di memori.
     return { data: EMPTY_DATA, status: "memory" };
   }
 }
 
-function readPreservedPlanningFlows(): unknown[] {
-  try {
-    const existing = window.localStorage.getItem(STORAGE_KEY);
-    if (!existing) return [];
-    const parsed: unknown = JSON.parse(existing);
-    if (!isRecord(parsed) || !Array.isArray(parsed.flows)) return [];
-    return parsed.flows.filter(
-      (flow) => isRecord(flow) && flow.type === "planning",
-    );
-  } catch {
-    return [];
-  }
-}
-
 export function saveData(data: AlurData): StorageStatus {
   if (typeof window === "undefined") return "memory";
   try {
-    const preserved = readPreservedPlanningFlows();
+    const previous = window.localStorage.getItem(STORAGE_KEY);
+    let preserved: unknown[] = [];
+    if (previous) {
+      try {
+        const parsed: unknown = JSON.parse(previous);
+        preserved = extractPlanningFlows(parsed);
+        window.localStorage.setItem(BACKUP_KEY, previous);
+      } catch {
+        window.localStorage.setItem(RECOVERY_KEY, previous);
+        preserved = readBackupPlanningFlows();
+      }
+    }
     const payload =
       preserved.length > 0
         ? { ...data, flows: [...data.flows, ...preserved] }
