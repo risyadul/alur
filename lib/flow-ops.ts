@@ -169,3 +169,20 @@ export function removeItem(
     items: stage.items.filter((i) => i.id !== itemId),
   }));
 }
+
+/** Single-flight async guard to prevent concurrent double submits. */
+export function createSubmitGuard() {
+  let inFlight = false;
+  return {
+    isInFlight: () => inFlight,
+    run: async <T>(task: () => Promise<T>): Promise<T | undefined> => {
+      if (inFlight) return undefined;
+      inFlight = true;
+      try {
+        return await task();
+      } finally {
+        inFlight = false;
+      }
+    },
+  };
+}

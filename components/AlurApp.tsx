@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { createSubmitGuard } from "@/lib/flow-ops";
 import type { FlowTab, Item } from "@/lib/types";
 import { useFlowsConvex } from "@/hooks/use-flows-convex";
 import { Dashboard } from "./dashboard/Dashboard";
@@ -52,7 +53,13 @@ export function AlurApp({ initialFlowId = null }: Props) {
   const [tab, setTab] = useState<FlowTab>("peta");
   const [dialog, setDialog] = useState<Dialog>(CLOSED);
   const [flowDraft, setFlowDraft] = useState({ name: "", tujuan: "" });
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState("");
   const [itemDraft, setItemDraft] = useState({ text: "", desc: "" });
+  const createGuardRef = useRef<ReturnType<typeof createSubmitGuard> | null>(
+    null,
+  );
+  const canCreate = Boolean(flowDraft.name.trim()) && !creating;
 
   const current = useMemo(
     () => flows.find((f) => f.id === currentId || f._id === currentId) ?? null,
@@ -63,12 +70,23 @@ export function AlurApp({ initialFlowId = null }: Props) {
 
   const handleCreate = async () => {
     const name = flowDraft.name.trim();
-    if (!name) return;
-    const newId = await createFlow(name, flowDraft.tujuan);
-    setCurrentId(newId);
-    setTab("susun");
-    closeDialog();
-    window.history.pushState(null, "", `/f/${newId}`);
+    if (!canCreate) return;
+    const guard = (createGuardRef.current ??= createSubmitGuard());
+    await guard.run(async () => {
+      setCreating(true);
+      setCreateError("");
+      try {
+        const newId = await createFlow(name, flowDraft.tujuan);
+        setCurrentId(newId);
+        setTab("susun");
+        closeDialog();
+        window.history.pushState(null, "", `/f/${newId}`);
+      } catch {
+        setCreateError("Alur belum dibuat. Periksa koneksi, lalu coba lagi.");
+      } finally {
+        setCreating(false);
+      }
+    });
   };
 
   const handleUpdateFlow = async () => {
@@ -162,12 +180,45 @@ export function AlurApp({ initialFlowId = null }: Props) {
           onImportLegacy={isRealtime ? importFlows : undefined}
           onCreate={() => {
             setFlowDraft({ name: "", tujuan: "" });
+            setCreateError("");
             setDialog({ kind: "buat" });
           }}
         />
       )}
 
-      <Sheet isOpen={dialog.kind === "buat"} onClose={closeDialog} title="Buat alur">
+      <Sheet
+        isOpen={dialog.kind === "buat"}
+        onClose={() => {
+          if (!creating) closeDialog();
+        }}
+        title="Buat alur"
+        footer={
+          <>
+            {createError && (
+              <p role="alert" className="t-body mb-3 text-danger">
+                {createError}
+              </p>
+            )}
+            <div className="flex gap-3">
+              <Button
+                variant="sekunder"
+                className="flex-1"
+                disabled={creating}
+                onClick={closeDialog}
+              >
+                Batal
+              </Button>
+              <Button
+                className="flex-1"
+                onClick={handleCreate}
+                disabled={!canCreate}
+              >
+                {creating ? "Membuat…" : "Buat alur"}
+              </Button>
+            </div>
+          </>
+        }
+      >
         <Field
           label="Nama alur"
           value={flowDraft.name}
@@ -181,14 +232,6 @@ export function AlurApp({ initialFlowId = null }: Props) {
           onChange={(tujuan) => setFlowDraft((d) => ({ ...d, tujuan }))}
           placeholder="Mis. Menikah"
         />
-        <div className="flex gap-2.5 pt-1">
-          <Button variant="sekunder" className="flex-1" onClick={closeDialog}>
-            Batal
-          </Button>
-          <Button className="flex-1" onClick={handleCreate} disabled={!flowDraft.name.trim()}>
-            Buat alur
-          </Button>
-        </div>
       </Sheet>
 
       <Sheet isOpen={dialog.kind === "ubah-alur"} onClose={closeDialog} title="Ubah alur">
