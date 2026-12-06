@@ -566,6 +566,63 @@
 .planning-schedule-changes dt {
   color: var(--planning-secondary);
 }
+.planning-diff-wrap {
+  flex-shrink: 0;
+  overflow-x: auto;
+  border: 1px solid var(--planning-rule);
+  border-radius: 10px;
+  background: var(--color-surface);
+}
+.planning-diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.planning-diff-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--planning-secondary);
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--planning-rule);
+  background: var(--color-paper);
+}
+.planning-diff-table td {
+  padding: 9px 10px;
+  border-top: 1px solid var(--color-line-2);
+  vertical-align: top;
+}
+.planning-diff-table tbody tr:first-child td {
+  border-top: 0;
+}
+.planning-diff-group th {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-serif);
+  font-size: 13px;
+  padding-top: 10px;
+}
+.planning-diff-num {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  color: var(--planning-secondary);
+  margin-right: 6px;
+}
+.planning-diff-delta {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--planning-secondary);
+}
+.planning-diff-manual {
+  color: var(--color-amber-ink);
+  font-weight: 600;
+}
+.planning-diff-new {
+  font-weight: 600;
+  color: var(--color-green-deep);
+  white-space: nowrap;
+}
 .planning-disclosure > summary {
   display: flex;
   align-items: center;
@@ -679,12 +736,29 @@
   border: 1px solid var(--planning-rule);
   border-radius: 10px;
   padding: 16px;
-  margin: 20px 0;
+  margin: 16px 0 4px;
+}
+.planning-dod-panel.is-ok {
+  background: var(--color-green-soft);
+  border-color: var(--color-branch);
+}
+.planning-dod-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 .planning-dod-panel h4 {
   font-size: 13px;
   font-weight: 600;
-  margin-bottom: 8px;
+  margin: 0;
+}
+.planning-dod-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-green-deep);
 }
 .planning-dod-panel ul {
   font-size: 13px;
@@ -692,14 +766,35 @@
   color: var(--planning-secondary);
   list-style: disc;
   padding-left: 18px;
+  margin-bottom: 12px;
 }
-.planning-dod-panel label {
+.planning-dod-panel.is-ok ul {
+  color: var(--color-ink);
+}
+.planning-dod-reset {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--color-amber-soft);
+  border-left: 2px solid var(--color-amber-rule);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-amber-ink);
+}
+.planning-dod-actions {
   display: flex;
-  min-height: 44px;
-  align-items: center;
-  gap: 12px;
-  font-size: 13px;
-  margin-top: 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+}
+.planning-dod-help {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--planning-secondary);
+}
+.planning-dod-panel.is-ok .planning-dod-help {
+  color: var(--color-green-deep);
 }
 .planning-editor-task {
   display: flex;
@@ -884,6 +979,7 @@
   position: relative;
   flex: 1;
   min-width: 0;
+  margin-right: 72px;
 }
 .planning-timeline-axis-label {
   position: absolute;

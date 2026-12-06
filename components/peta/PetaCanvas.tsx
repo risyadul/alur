@@ -24,12 +24,22 @@ import {
 } from "@/components/ui/icons";
 import { MapContent } from "./MapContent";
 
+export interface PetaLabels {
+  itemUnit?: string;
+  showPercent?: boolean;
+  emptyTitle?: string;
+  emptyBody?: string;
+  emptyCta?: string;
+  hint?: string;
+}
+
 type Props = {
   stages: Stage[];
   sequential?: boolean;
   onSelectStage?: (id: string) => void;
   flowName: string;
   onGoToSusun: () => void;
+  labels?: PetaLabels;
 };
 
 /** Ekspor selalu menggambar peta utuh — lihat catatan di `handleExport`. */
@@ -49,8 +59,9 @@ export function PetaCanvas({
   stages,
   flowName,
   onGoToSusun,
-  sequential,
+  sequential = true,
   onSelectStage,
+  labels,
 }: Props) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -65,10 +76,12 @@ export function PetaCanvas({
   const [exportError, setExportError] = useState<string | null>(null);
 
   const isReducedMotion = useReducedMotion();
+  const hasSelectLayout = Boolean(onSelectStage);
+  const stageWidth = hasSelectLayout ? 220 : MAP.SW;
 
   const layout = useMemo(
-    () => computeMapLayout(stages, heights),
-    [stages, heights],
+    () => computeMapLayout(stages, heights, { stageWidth }),
+    [stages, heights, stageWidth],
   );
   const content = useMemo(
     () => ({ width: layout.width, height: layout.height }),
@@ -124,11 +137,18 @@ export function PetaCanvas({
     return () => cancelAnimationFrame(id);
   }, [content.width, content.height, frameInitial, layout.columnWidth]);
 
+  const handleSelectStage = useCallback(
+    (stageId: string) => {
+      if (hasPannedRef.current) return;
+      onSelectStage?.(stageId);
+    },
+    [hasPannedRef, onSelectStage],
+  );
+
   const handleToggleStage = useCallback(
     (stageId: string) => {
       // Seret ≠ ketuk — PRD §7.5.
       if (hasPannedRef.current) return;
-      onSelectStage?.(stageId);
       setCollapsedIds((prev) => {
         const next = new Set(prev);
         if (next.has(stageId)) next.delete(stageId);
@@ -136,7 +156,7 @@ export function PetaCanvas({
         return next;
       });
     },
-    [hasPannedRef, onSelectStage],
+    [hasPannedRef],
   );
 
   const isAnyOpen = stages.some((s) => !collapsedIds.has(s.id));
@@ -170,16 +190,19 @@ export function PetaCanvas({
     }
   };
 
-  // PRD §6.4 — empty state mengarahkan ke tab Susun.
+  // PRD §6.4 — empty state mengarahkan ke tab Susun / Rencana.
   if (stages.length === 0) {
     return (
       <div className="dot-canvas flex flex-1 flex-col items-center justify-center gap-4 px-8 text-center">
-        <p className="t-seksi text-ink">Belum ada tahap</p>
+        <p className="t-seksi text-ink">
+          {labels?.emptyTitle ?? "Belum ada tahap"}
+        </p>
         <p className="t-body max-w-[300px] text-muted">
-          Tambahkan tahap pertama di tab Susun — petanya akan tergambar di sini.
+          {labels?.emptyBody ??
+            "Tambahkan tahap pertama di tab Susun — petanya akan tergambar di sini."}
         </p>
         <Button variant="sekunder" onClick={onGoToSusun}>
-          Buka tab Susun
+          {labels?.emptyCta ?? "Buka tab Susun"}
         </Button>
       </div>
     );
@@ -201,9 +224,13 @@ export function PetaCanvas({
       >
         <MapContent
           sequential={sequential}
+          itemUnit={labels?.itemUnit}
+          showPercent={labels?.showPercent}
+          hasSelectLayout={hasSelectLayout}
           stages={stages}
           layout={layout}
           collapsedIds={collapsedIds}
+          onSelectStage={onSelectStage ? handleSelectStage : undefined}
           onToggleStage={handleToggleStage}
         />
       </div>
@@ -255,7 +282,8 @@ export function PetaCanvas({
 
       <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-4">
         <p className="t-petunjuk rounded-full border border-line bg-surface px-3 py-[7px] text-muted">
-          Geser peta · cubit/gulir zoom · ketuk tahap buka-tutup
+          {labels?.hint ??
+            "Geser peta · cubit/gulir zoom · ketuk tahap buka-tutup"}
         </p>
       </div>
 
@@ -284,6 +312,10 @@ export function PetaCanvas({
             >
               <MapContent
                 sequential={sequential}
+                itemUnit={labels?.itemUnit}
+                showPercent={labels?.showPercent}
+                hasSelectLayout={hasSelectLayout}
+                isExport
                 stages={stages}
                 layout={layout}
                 collapsedIds={NONE}

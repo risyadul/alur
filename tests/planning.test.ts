@@ -1,22 +1,38 @@
 import { describe, expect, it } from "vitest";
+import { computeMapLayout, MAP, stageKey } from "../lib/map-layout";
 import {
   addDays,
   blockedBy,
+  canApproveMilestone,
+  formatDateRange,
   isCalendarDate,
   isPlanningData,
   milestoneProgress,
   milestoneStatus,
+  parseMilestoneLink,
   planningStages,
   progress,
+  reconcileMilestoneApprovals,
   removeMilestone,
   removeTask,
   setTaskStatus,
+  toggleTaskCompletion,
   validatePlanning,
   weeklyPlan,
+  type TaskStatus,
 } from "../lib/planning";
 import {
+  computeScheduleDiff,
+  createBlankPlanning,
   createWeddingPlanning,
+  createWeddingPlanningForDate,
+  detectHandEditedMilestones,
+  formatDayDelta,
   proposeScenario,
+  proposeWeddingSchedule,
+  usesLegacyScenarioDates,
+  WEDDING_QUICK_DATES,
+  weddingScheduleFeasibility,
 } from "../lib/planning-template";
 
 describe("planning schedules and progress", () => {
@@ -69,6 +85,183 @@ describe("planning schedules and progress", () => {
         .map((s) => s.items.filter((t) => t.done).length),
     ).toEqual([1, 1]);
     expect(plan.tasks[0].status).toBe("todo");
+  });
+  it("computes wedding template dates backwards from any chosen wedding date with compression and refusal under 2 weeks", () => {
+    expect(WEDDING_QUICK_DATES.map((q) => q.date)).toEqual([
+      "2027-03-27",
+      "2027-05-22",
+    ]);
+
+    // Refuses dates less than 14 days away
+    expect(weddingScheduleFeasibility("2026-12-19", "2026-12-06")).toMatchObject({
+      level: "err",
+      days: 13,
+      weeks: 1,
+    });
+    expect(() =>
+      createWeddingPlanningForDate("2026-12-19", "2026-12-06"),
+    ).toThrow(/2 minggu/);
+
+    // Too few weeks (< 20 weeks): warns and compresses starting from anchorDate
+    expect(weddingScheduleFeasibility("2027-03-27", "2026-12-06")).toMatchObject({
+      level: "warn",
+      weeks: 15,
+      compressed: true,
+    });
+    const tightPlan = createWeddingPlanningForDate("2027-03-27", "2026-12-06");
+    expect(validatePlanning(tightPlan)).toBeNull();
+    expect(isPlanningData(tightPlan)).toBe(true);
+    expect(tightPlan.targetDate).toBe("2027-03-27");
+    expect(tightPlan.scenarioId).toBe("march");
+    expect(tightPlan.milestones[0].startDate).toBe("2026-12-06");
+    expect(tightPlan.milestones[3].endDate).toBe("2027-03-27");
+    expect(
+      tightPlan.tasks.every(
+        (t) =>
+          (t.startDate ?? t.dueDate) >= "2026-12-06" &&
+          t.dueDate <= "2027-03-27",
+      ),
+    ).toBe(true);
+
+    // Full 28+ weeks away: computes backwards without compression
+    expect(weddingScheduleFeasibility("2027-09-18", "2026-12-06")).toMatchObject({
+      level: "ok",
+      compressed: false,
+    });
+    const customPlan = createWeddingPlanningForDate("2027-09-18", "2026-12-06");
+    expect(validatePlanning(customPlan)).toBeNull();
+    expect(isPlanningData(customPlan)).toBe(true);
+    expect(customPlan.targetDate).toBe("2027-09-18");
+    expect(customPlan.scenarioId).toBeUndefined();
+    expect(customPlan.milestones[0].startDate).toBe("2027-03-08");
+    expect(customPlan.milestones[1].startDate).toBe("2027-03-08");
+    expect(customPlan.milestones[3].endDate).toBe("2027-09-18");
+    expect(customPlan.tasks.every((t) => t.dueDate >= "2027-03-08")).toBe(true);
+    expect(
+      customPlan.tasks.map((t) => t.id).filter((id) => id.startsWith("shared-")),
+    ).toHaveLength(16);
+    expect(
+      customPlan.tasks
+        .map((t) => t.id)
+        .filter((id) => id.startsWith("followup-")),
+    ).toHaveLength(15);
+  });
+  it("computes full schedule diffs with deltas and detects hand-edited milestone dates", () => {
+    const plan = createWeddingPlanningForDate("2027-05-22", "2026-12-06");
+    expect(detectHandEditedMilestones(plan)).toEqual([]);
+
+    // Edit M1 end date by hand
+    plan.milestones[0] = { ...plan.milestones[0], endDate: "2027-01-25" };
+    // Mark one task done so its date stays preserved on relative schedule change
+    const withDone = setTaskStatus(plan, "shared-1", "done");
+
+    expect(detectHandEditedMilestones(withDone).map((m) => m.id)).toEqual([
+      "M1",
+    ]);
+
+    const proposal = proposeWeddingSchedule(
+      withDone,
+      "2027-03-27",
+      "2026-12-06",
+    );
+    expect(proposal.targetDate).toBe("2027-03-27");
+    expect(proposal.tasks.find((t) => t.id === "shared-1")?.dueDate).toBe(
+      withDone.tasks.find((t) => t.id === "shared-1")?.dueDate,
+    );
+
+    const diff = computeScheduleDiff(withDone, proposal);
+    expect(diff.targetDeltaDays).toBe(-56);
+    expect(formatDayDelta(diff.targetDeltaDays)).toBe("−56 hari");
+    expect(formatDayDelta(14)).toBe("+14 hari");
+    expect(formatDayDelta(0)).toBe("tetap");
+    expect(diff.handEditedMilestones.map((m) => m.id)).toEqual(["M1"]);
+    expect(diff.milestoneChanges.filter((m) => m.changed).length).toBe(4);
+    expect(diff.taskChanges.length).toBeGreaterThan(0);
+    expect(
+      diff.taskChanges.every(
+        (c) =>
+          c.before.dueDate !== c.after.dueDate ||
+          c.before.startDate !== c.after.startDate,
+      ),
+    ).toBe(true);
+
+    // Legacy plan with scenarioDates also detects hand-edited milestones
+    const legacy = createWeddingPlanning("may");
+    expect(detectHandEditedMilestones(legacy)).toEqual([]);
+    legacy.milestones[2] = { ...legacy.milestones[2], startDate: "2027-01-10" };
+    expect(detectHandEditedMilestones(legacy).map((m) => m.id)).toEqual(["M3"]);
+  });
+  it("does not falsely flag milestones after a reschedule with done tasks or after Simpan target", () => {
+    // Flow A: mark shared-1..4 done, reschedule a week later to 2027-06-19
+    let plan = createWeddingPlanningForDate("2027-05-22", "2026-12-06");
+    for (const id of ["shared-1", "shared-2", "shared-3", "shared-4"]) {
+      plan = setTaskStatus(plan, id, "done");
+    }
+    const rescheduled = proposeWeddingSchedule(plan, "2027-06-19", "2026-12-13");
+    expect(detectHandEditedMilestones(rescheduled)).toEqual([]);
+
+    // Next preview after reschedule should report 0 hand-edited milestones
+    const nextPreview = proposeWeddingSchedule(
+      rescheduled,
+      "2027-03-27",
+      "2026-12-13",
+    );
+    expect(computeScheduleDiff(rescheduled, nextPreview).handEditedMilestones).toEqual([]);
+
+    // Hand-editing M2 after that reschedule flags ONLY M2
+    const editedAfterReschedule = {
+      ...rescheduled,
+      milestones: rescheduled.milestones.map((m) =>
+        m.id === "M2" ? { ...m, endDate: "2027-03-20" } : m,
+      ),
+    };
+    expect(
+      detectHandEditedMilestones(editedAfterReschedule).map((m) => m.id),
+    ).toEqual(["M2"]);
+
+    // Flow B: "Simpan target" changes targetDate without moving milestone dates
+    const savedTargetOnly = {
+      ...createWeddingPlanningForDate("2027-05-22", "2026-12-06"),
+      targetDate: "2027-06-01",
+    };
+    expect(detectHandEditedMilestones(savedTargetOnly)).toEqual([]);
+
+    // Hand-editing M1 after "Simpan target" flags ONLY M1
+    const editedAfterTargetOnly = {
+      ...savedTargetOnly,
+      milestones: savedTargetOnly.milestones.map((m) =>
+        m.id === "M1" ? { ...m, endDate: "2027-01-25" } : m,
+      ),
+    };
+    expect(
+      detectHandEditedMilestones(editedAfterTargetOnly).map((m) => m.id),
+    ).toEqual(["M1"]);
+
+    // Hand-editing M4 alone still flags ONLY M4 (not M1..M3)
+    const basePlan = createWeddingPlanningForDate("2027-05-22", "2026-12-06");
+    const editedM4 = {
+      ...basePlan,
+      milestones: basePlan.milestones.map((m) =>
+        m.id === "M4" ? { ...m, endDate: "2027-05-28" } : m,
+      ),
+    };
+    expect(detectHandEditedMilestones(editedM4).map((m) => m.id)).toEqual([
+      "M4",
+    ]);
+
+    // Legacy plan after "Simpan target" without reschedule flags 0 milestones
+    const legacyTargetOnly = {
+      ...createWeddingPlanning("may"),
+      targetDate: "2027-06-01",
+    };
+    expect(detectHandEditedMilestones(legacyTargetOnly)).toEqual([]);
+
+    // Legacy fixed-scenario detection matches only legacy scenarioDates plans on March/May
+    const legacyPlan = createWeddingPlanning("may");
+    expect(usesLegacyScenarioDates(legacyPlan, "2027-03-27")).toBe(true);
+    expect(usesLegacyScenarioDates(legacyPlan, "2027-05-22")).toBe(true);
+    expect(usesLegacyScenarioDates(legacyPlan, "2027-08-15")).toBe(false);
+    expect(usesLegacyScenarioDates(basePlan, "2027-03-27")).toBe(false);
   });
   it("preserves work, IDs and custom tasks across scenario changes and round trips", () => {
     let plan = createWeddingPlanning("march");
@@ -130,6 +323,134 @@ describe("planning schedules and progress", () => {
     );
     plan.milestones[0].manuallyApproved = true;
     expect(milestoneStatus(plan, plan.milestones[0])).toBe("Selesai");
+  });
+  it("gates Kriteria selesai approval and auto-resets with explanation on task reopen or unfinished task addition", () => {
+    const plan = createWeddingPlanningForDate("2027-05-22", "2026-12-06");
+    const m1 = plan.milestones[0];
+
+    // Initially tasks are incomplete -> cannot approve, explains remaining tasks
+    const initial = canApproveMilestone(plan, m1);
+    expect(initial.canApprove).toBe(false);
+    expect(initial.remainingTasks).toBeGreaterThan(0);
+    expect(initial.reason).toMatch(/Selesaikan \d+ tugas lagi/);
+
+    // Complete all M1 tasks
+    const allM1Done: typeof plan = {
+      ...plan,
+      tasks: plan.tasks.map((t) =>
+        t.milestoneIds.includes("M1") ? { ...t, status: "done" } : t,
+      ),
+    };
+    expect(canApproveMilestone(allM1Done, allM1Done.milestones[0]).canApprove).toBe(true);
+
+    // Without criteria, cannot approve even if all tasks are done
+    const noCriteria: typeof plan = {
+      ...allM1Done,
+      milestones: allM1Done.milestones.map((m) =>
+        m.id === "M1" ? { ...m, definitionOfDone: [] } : m,
+      ),
+    };
+    const noCritCheck = canApproveMilestone(noCriteria, noCriteria.milestones[0]);
+    expect(noCritCheck.canApprove).toBe(false);
+    expect(noCritCheck.reason).toMatch(/minimal satu kriteria/i);
+
+    // Approve M1
+    const approved: typeof plan = {
+      ...allM1Done,
+      milestones: allM1Done.milestones.map((m) =>
+        m.id === "M1" ? { ...m, manuallyApproved: true } : m,
+      ),
+    };
+
+    // Reopening a done task resets approval and returns an inline explanation
+    const reopenedTask = approved.tasks.find((t) => t.milestoneIds.includes("M1"))!;
+    const afterReopen = setTaskStatus(approved, reopenedTask.id, "todo");
+    expect(afterReopen.milestones[0].manuallyApproved).toBe(false);
+    const reopenRec = reconcileMilestoneApprovals(approved, afterReopen);
+    expect(reopenRec.plan.milestones[0].manuallyApproved).toBe(false);
+    expect(reopenRec.resets).toHaveLength(1);
+    expect(reopenRec.resets[0].milestoneId).toBe("M1");
+    expect(reopenRec.resets[0].reason).toContain(reopenedTask.title);
+    expect(reopenRec.resets[0].reason).toMatch(/dibuka ulang/i);
+
+    // Adding an unfinished task to an approved milestone resets approval with explanation
+    const withNewTask: typeof plan = {
+      ...approved,
+      tasks: [
+        ...approved.tasks,
+        {
+          id: "extra-1",
+          title: "Tugas tambahan",
+          milestoneIds: ["M1"],
+          priority: "P1",
+          status: "todo",
+          dueDate: approved.milestones[0].endDate,
+          dependencies: [],
+        },
+      ],
+    };
+    const addRec = reconcileMilestoneApprovals(approved, withNewTask);
+    expect(addRec.plan.milestones[0].manuallyApproved).toBe(false);
+    expect(addRec.resets).toHaveLength(1);
+    expect(addRec.resets[0].reason).toContain("Tugas tambahan");
+    expect(addRec.resets[0].reason).toMatch(/ditambahkan/i);
+
+    // Manual unapprove without task/criteria change produces no reset notice
+    const manualUnapprove: typeof plan = {
+      ...approved,
+      milestones: approved.milestones.map((m) =>
+        m.id === "M1" ? { ...m, manuallyApproved: false } : m,
+      ),
+    };
+    expect(reconcileMilestoneApprovals(approved, manualUnapprove).resets).toEqual([]);
+  });
+  it("computes Peta trunkTop from measured stage node height and avoids Standard-flow copy in planningStages", () => {
+    const plan = createWeddingPlanningForDate("2027-05-22", "2026-12-06");
+    const stages = planningStages(plan);
+    expect(stages[0].name).toBe("Persiapan awal");
+    expect(stages[0].name).not.toContain("%");
+    expect(
+      stages.flatMap((s) => s.items).some((i) => i.desc.includes("dependensi")),
+    ).toBe(false);
+    expect(
+      stages
+        .flatMap((s) => s.items)
+        .some((i) => i.desc.includes("Menunggu tugas lain")),
+    ).toBe(true);
+
+    const layout = computeMapLayout(stages, { [stageKey("M1")]: 79 });
+    expect(layout.stages[0].trunkTop).toBe(79);
+    expect(layout.stages[0].rows[0].itemY).toBeGreaterThanOrEqual(79 + MAP.ITOP);
+    expect(layout.stages[1].trunkTop).toBe(MAP.SH);
+  });
+  it("returns 0 weeks for an empty plan, formats date ranges consistently, and restores previous task status on untick", () => {
+    const empty = createBlankPlanning("2027-06-15");
+    expect(weeklyPlan(empty)).toEqual([]);
+
+    expect(formatDateRange("2026-11-09", "2026-12-27")).toBe(
+      "9 Nov–27 Des 2026",
+    );
+    expect(formatDateRange("2026-11-09", "2027-02-28")).toBe(
+      "9 Nov 2026–28 Feb 2027",
+    );
+    expect(formatDateRange("2026-11-09", "2026-11-15")).toBe("9–15 Nov 2026");
+    expect(formatDateRange("2026-11-09", "2026-11-09")).toBe("9 Nov 2026");
+
+    const plan = createWeddingPlanningForDate("2027-05-22", "2026-12-06");
+    const taskId = plan.tasks[0].id;
+    const inProg = setTaskStatus(plan, taskId, "in_progress");
+    const prevMap = new Map<string, TaskStatus>();
+    const ticked = toggleTaskCompletion(inProg, taskId, true, prevMap);
+    expect(ticked.tasks[0].status).toBe("done");
+    expect(prevMap.get(taskId)).toBe("in_progress");
+    const unticked = toggleTaskCompletion(ticked, taskId, false, prevMap);
+    expect(unticked.tasks[0].status).toBe("in_progress");
+
+    expect(parseMilestoneLink("#milestone=M3", "", plan)).toBe("M3");
+    expect(parseMilestoneLink("", "?milestone=M2", plan)).toBe("M2");
+    expect(parseMilestoneLink("#milestone=%E0%A4", "", plan)).toBeNull();
+    expect(parseMilestoneLink("#milestone=%ZZ", "", plan)).toBeNull();
+    expect(parseMilestoneLink("#milestone=missing", "", plan)).toBeNull();
   });
 });
 

@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createId } from "@/lib/id";
 import {
   blockedBy,
+  canApproveMilestone,
   formatDate,
   milestoneProgress,
   removeMilestone,
@@ -16,7 +17,7 @@ import {
 import { Button } from "@/components/ui/Button";
 import { PlanningDateField } from "./PlanningDateField";
 import { Sheet } from "@/components/ui/Sheet";
-import { ChevronDown, Pencil, Plus } from "@/components/ui/icons";
+import { Check, ChevronDown, Pencil, Plus } from "@/components/ui/icons";
 import {
   CONTROL,
   PlanningField,
@@ -33,15 +34,36 @@ type Editing =
 export function PlanningEditor({
   plan,
   onSave,
+  onToggleTask,
   busy,
+  resetReasons = {},
+  onDismissResetReason,
+  openMilestoneIds,
+  onToggleMilestoneOpen,
+  focusedMilestone,
 }: {
   plan: PlanningData;
   onSave: SavePlanning;
+  onToggleTask?: (taskId: string, checked: boolean) => void;
   busy: boolean;
+  resetReasons?: Readonly<Record<string, string>>;
+  onDismissResetReason?: (milestoneId: string) => void;
+  openMilestoneIds?: ReadonlySet<string>;
+  onToggleMilestoneOpen?: (milestoneId: string, open: boolean) => void;
+  focusedMilestone?: { id: string; seq: number } | null;
 }) {
   const [editing, setEditing] = useState<Editing>(null);
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    if (!focusedMilestone) return;
+    const el = document.getElementById(`milestone-${focusedMilestone.id}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "auto", block: "start" });
+    const summary = el.querySelector<HTMLElement>("summary");
+    summary?.focus({ preventScroll: true });
+  }, [focusedMilestone]);
   const open = (next: Editing) => {
     setEditing(next);
     setError("");
@@ -107,8 +129,14 @@ export function PlanningEditor({
       setError(validation);
       return;
     }
-    if (await onSave(next)) setEditing(null);
-    else setError("Perubahan belum tersimpan. Periksa koneksi dan coba lagi.");
+    if (await onSave(next)) {
+      if (editing.kind === "milestone" && !existing) {
+        onToggleMilestoneOpen?.(editing.value.id, true);
+      }
+      setEditing(null);
+    } else {
+      setError("Perubahan belum tersimpan. Periksa koneksi dan coba lagi.");
+    }
   }
   function milestoneField(patch: Partial<PlanningMilestone>) {
     if (editing?.kind === "milestone")
@@ -153,18 +181,19 @@ export function PlanningEditor({
         <div className="flex flex-wrap gap-2">
           <Button
             variant="sekunder"
-            onClick={() =>
+            onClick={() => {
+              const today = todayDate();
               open({
                 kind: "milestone",
                 value: {
                   id: createId(),
                   name: "",
-                  startDate: plan.targetDate,
+                  startDate: today <= plan.targetDate ? today : plan.targetDate,
                   endDate: plan.targetDate,
                   definitionOfDone: [],
                 },
-              })
-            }
+              });
+            }}
           >
             <Plus width={16} height={16} /> Tambah milestone
           </Button>
@@ -179,11 +208,21 @@ export function PlanningEditor({
       <div className="planning-editor-list">
         {plan.milestones.map((m, index) => {
           const p = milestoneProgress(plan, m.id);
+          const isOpen = openMilestoneIds
+            ? openMilestoneIds.has(m.id)
+            : index === 0;
           return (
             <details
               key={m.id}
+              id={`milestone-${m.id}`}
+              data-milestone-id={m.id}
               className="planning-editor-milestone"
-              open={index === 0 || undefined}
+              open={isOpen}
+              onToggle={(event) => {
+                if (onToggleMilestoneOpen) {
+                  onToggleMilestoneOpen(m.id, event.currentTarget.open);
+                }
+              }}
             >
               <summary className="planning-editor-summary">
                 <span className="planning-index">
@@ -233,15 +272,19 @@ export function PlanningEditor({
                             className="size-5 accent-green"
                             checked={t.status === "done"}
                             disabled={busy}
-                            onChange={(event) =>
-                              void onSave(
-                                setTaskStatus(
-                                  plan,
-                                  t.id,
-                                  event.target.checked ? "done" : "todo",
-                                ),
-                              )
-                            }
+                            onChange={(event) => {
+                              if (onToggleTask) {
+                                onToggleTask(t.id, event.target.checked);
+                              } else {
+                                void onSave(
+                                  setTaskStatus(
+                                    plan,
+                                    t.id,
+                                    event.target.checked ? "done" : "todo",
+                                  ),
+                                );
+                              }
+                            }}
                           />
                         </label>
                         <button
@@ -282,51 +325,116 @@ export function PlanningEditor({
                     ini.
                   </p>
                 )}
-                <details className="planning-disclosure planning-milestone-extra">
-                  <summary>
-                    Detail milestone <ChevronDown width={16} height={16} />
-                  </summary>
-                  <div className="planning-dod-panel">
-                    {m.description && (
-                      <p className="planning-editor-description">
-                        {m.description}
-                      </p>
-                    )}
-                    <h4>Kriteria selesai</h4>
-                    <ul>
-                      {m.definitionOfDone.map((d, i) => (
-                        <li key={i}>{d}</li>
-                      ))}
-                    </ul>
-                    {!m.definitionOfDone.length && (
-                      <p className="t-body-sm text-muted">
-                        Tambahkan kriteria melalui Ubah milestone.
-                      </p>
-                    )}
-                    <label>
-                      <input
-                        type="checkbox"
-                        className="size-5 shrink-0 accent-green"
-                        checked={m.manuallyApproved === true}
-                        disabled={busy}
-                        onChange={(event) =>
-                          void onSave({
-                            ...plan,
-                            milestones: plan.milestones.map((v) =>
-                              v.id === m.id
-                                ? {
-                                    ...v,
-                                    manuallyApproved: event.target.checked,
-                                  }
-                                : v,
-                            ),
-                          })
-                        }
-                      />
-                      Saya sudah memeriksa kriteria selesai
-                    </label>
-                  </div>
-                </details>
+                {m.description && (
+                  <p className="planning-editor-description mb-3">
+                    {m.description}
+                  </p>
+                )}
+                {(() => {
+                  const readiness = canApproveMilestone(plan, m);
+                  const isApproved =
+                    m.manuallyApproved === true && readiness.canApprove;
+                  const resetNote = resetReasons[m.id];
+                  const helpId = `dod-help-${m.id}`;
+                  return (
+                    <section
+                      className={`planning-dod-panel ${isApproved ? "is-ok" : ""}`}
+                      aria-labelledby={`dod-title-${m.id}`}
+                    >
+                      <div className="planning-dod-head">
+                        <h4 id={`dod-title-${m.id}`}>
+                          {isApproved ? (
+                            <span className="planning-dod-ok">
+                              <Check width={16} height={16} />
+                              Kriteria terpenuhi
+                            </span>
+                          ) : (
+                            "Kriteria selesai"
+                          )}
+                        </h4>
+                        <span className="t-meta text-muted">
+                          {readiness.criteriaCount} kriteria
+                        </span>
+                      </div>
+                      {m.definitionOfDone.length > 0 ? (
+                        <ul>
+                          {m.definitionOfDone.map((d, i) => (
+                            <li key={i}>{d}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="t-body-sm text-muted">
+                          Belum ada kriteria. Tambahkan lewat Ubah milestone.
+                        </p>
+                      )}
+                      {resetNote && !isApproved && (
+                        <div className="planning-dod-reset" role="status">
+                          <p>
+                            <strong>Tanda kriteria dibuka lagi.</strong>{" "}
+                            {resetNote}
+                          </p>
+                          {onDismissResetReason && (
+                            <Button
+                              variant="sekunder"
+                              className="mt-2 min-h-9 px-3 py-1 text-xs"
+                              onClick={() => onDismissResetReason(m.id)}
+                            >
+                              Mengerti
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                      {isApproved ? (
+                        <div className="planning-dod-actions">
+                          <p className="planning-dod-help">
+                            Tanda ini terbuka lagi otomatis bila ada tugas baru
+                            atau tugas yang dibuka ulang.
+                          </p>
+                          <Button
+                            variant="sekunder"
+                            disabled={busy}
+                            onClick={() =>
+                              void onSave({
+                                ...plan,
+                                milestones: plan.milestones.map((v) =>
+                                  v.id === m.id
+                                    ? { ...v, manuallyApproved: false }
+                                    : v,
+                                ),
+                              })
+                            }
+                          >
+                            Batalkan tanda
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="planning-dod-actions">
+                          <Button
+                            disabled={busy || !readiness.canApprove}
+                            aria-describedby={helpId}
+                            onClick={() => {
+                              onDismissResetReason?.(m.id);
+                              void onSave({
+                                ...plan,
+                                milestones: plan.milestones.map((v) =>
+                                  v.id === m.id
+                                    ? { ...v, manuallyApproved: true }
+                                    : v,
+                                ),
+                              });
+                            }}
+                          >
+                            <Check width={16} height={16} />
+                            Tandai kriteria terpenuhi
+                          </Button>
+                          <p id={helpId} className="planning-dod-help">
+                            {readiness.reason}
+                          </p>
+                        </div>
+                      )}
+                    </section>
+                  );
+                })()}
               </div>
             </details>
           );
@@ -380,8 +488,8 @@ export function PlanningEditor({
               <div className="flex justify-end gap-2">
                 {existing && (
                   <Button
-                    variant="teks"
-                    className="mr-auto text-danger"
+                    variant="teks-bahaya"
+                    className="mr-auto"
                     disabled={busy}
                     onClick={() => setDeleting(true)}
                   >

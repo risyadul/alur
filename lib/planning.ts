@@ -67,6 +67,19 @@ export function formatDate(date: string): string {
     timeZone: "UTC",
   }).format(new Date(`${date}T00:00:00Z`));
 }
+export function formatDateRange(start: string, end: string): string {
+  if (start === end) return formatDate(start);
+  if (start.slice(0, 4) !== end.slice(0, 4))
+    return `${formatDate(start)}–${formatDate(end)}`;
+  const startDay = Number(start.slice(8));
+  const endLabel = formatDate(end);
+  if (start.slice(0, 7) === end.slice(0, 7)) return `${startDay}–${endLabel}`;
+  const startMonth = new Intl.DateTimeFormat("id-ID", {
+    month: "short",
+    timeZone: "UTC",
+  }).format(new Date(`${start}T00:00:00Z`));
+  return `${startDay} ${startMonth}–${endLabel}`;
+}
 export function mondayOf(date: string): string {
   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
   return addDays(date, -((weekday + 6) % 7));
@@ -217,13 +230,151 @@ export function milestoneProgress(plan: PlanningData, milestoneId: string) {
     plan.tasks.filter((t) => t.milestoneIds.includes(milestoneId)),
   );
 }
+export interface MilestoneApprovalReadiness {
+  canApprove: boolean;
+  totalTasks: number;
+  remainingTasks: number;
+  criteriaCount: number;
+  reason: string;
+}
+
+export function canApproveMilestone(
+  plan: PlanningData,
+  milestone: PlanningMilestone,
+): MilestoneApprovalReadiness {
+  const p = milestoneProgress(plan, milestone.id);
+  const remainingTasks = p.total - p.done;
+  const criteriaCount = milestone.definitionOfDone.filter(
+    (c) => c.trim().length > 0,
+  ).length;
+  const canApprove = p.total > 0 && remainingTasks === 0 && criteriaCount > 0;
+
+  let reason: string;
+  if (p.total === 0) {
+    reason = criteriaCount
+      ? "Tambahkan tugas ke milestone ini dulu untuk bisa menandai kriteria."
+      : "Tambahkan tugas ke milestone ini dulu, lalu minimal satu kriteria lewat Ubah milestone.";
+  } else if (remainingTasks > 0 && criteriaCount === 0) {
+    reason = `Selesaikan ${remainingTasks} tugas lagi dan tambahkan minimal satu kriteria lewat Ubah milestone.`;
+  } else if (remainingTasks > 0) {
+    reason = `Selesaikan ${remainingTasks} tugas lagi untuk bisa menandai kriteria.`;
+  } else if (criteriaCount === 0) {
+    reason =
+      "Semua tugas selesai. Tambahkan minimal satu kriteria lewat Ubah milestone untuk bisa menandai.";
+  } else {
+    reason = "Semua tugas selesai. Periksa kriteria di atas, lalu tandai.";
+  }
+
+  return {
+    canApprove,
+    totalTasks: p.total,
+    remainingTasks,
+    criteriaCount,
+    reason,
+  };
+}
+
+export interface ApprovalResetEvent {
+  milestoneId: string;
+  reason: string;
+}
+
+/**
+ * Enforce Kriteria selesai invariants across plan mutations:
+ * - Auto-reset `manuallyApproved` with an explanation when an unfinished task is
+ *   added/linked to an approved milestone, a done task is reopened, or criteria change.
+ * - Prevent saving `manuallyApproved: true` when criteria or tasks are incomplete.
+ */
+export function reconcileMilestoneApprovals(
+  previous: PlanningData,
+  next: PlanningData,
+): { plan: PlanningData; resets: ApprovalResetEvent[] } {
+  const prevMilestones = new Map(previous.milestones.map((m) => [m.id, m]));
+  const prevTasks = new Map(previous.tasks.map((t) => [t.id, t]));
+  const resets: ApprovalResetEvent[] = [];
+
+  const milestones = next.milestones.map((m) => {
+    const prevM = prevMilestones.get(m.id);
+    const readiness = canApproveMilestone(next, m);
+
+    if (prevM?.manuallyApproved === true) {
+      const mTasks = next.tasks.filter((t) => t.milestoneIds.includes(m.id));
+      const reopened = mTasks.find((t) => {
+        const pt = prevTasks.get(t.id);
+        return pt?.status === "done" && t.status !== "done";
+      });
+      if (reopened) {
+        resets.push({
+          milestoneId: m.id,
+          reason: `“${reopened.title}” dibuka ulang, jadi milestone ini belum lengkap. Tandai lagi setelah semua tugasnya selesai.`,
+        });
+        return { ...m, manuallyApproved: false };
+      }
+
+      const addedUnfinished = mTasks.find((t) => {
+        if (t.status === "done") return false;
+        const pt = prevTasks.get(t.id);
+        return !pt || !pt.milestoneIds.includes(m.id);
+      });
+      if (addedUnfinished) {
+        resets.push({
+          milestoneId: m.id,
+          reason: `Tugas “${addedUnfinished.title}” ditambahkan ke milestone ini dan belum selesai. Tandai lagi setelah semua tugasnya selesai.`,
+        });
+        return { ...m, manuallyApproved: false };
+      }
+
+      if (readiness.criteriaCount === 0) {
+        resets.push({
+          milestoneId: m.id,
+          reason:
+            "Semua kriteria dihapus, jadi tanda kriteria tidak berlaku lagi.",
+        });
+        return { ...m, manuallyApproved: false };
+      }
+
+      if (
+        prevM.definitionOfDone.join("\n") !== m.definitionOfDone.join("\n")
+      ) {
+        resets.push({
+          milestoneId: m.id,
+          reason:
+            "Kriteria selesai diubah, jadi perlu diperiksa dan ditandai ulang.",
+        });
+        return { ...m, manuallyApproved: false };
+      }
+
+      if (!readiness.canApprove) {
+        resets.push({
+          milestoneId: m.id,
+          reason:
+            "Milestone ini belum memiliki semua tugas yang selesai, jadi tanda kriteria dibuka lagi.",
+        });
+        return { ...m, manuallyApproved: false };
+      }
+    }
+
+    if (m.manuallyApproved === true && !readiness.canApprove) {
+      return { ...m, manuallyApproved: false };
+    }
+    return m;
+  });
+
+  return {
+    plan: { ...next, milestones },
+    resets,
+  };
+}
+
 export function milestoneStatus(
   plan: PlanningData,
   m: PlanningMilestone,
 ): string {
   const p = milestoneProgress(plan, m.id);
   if (p.total > 0 && p.done === p.total)
-    return m.manuallyApproved ? "Selesai" : "Menunggu konfirmasi DoD";
+    return m.manuallyApproved && canApproveMilestone(plan, m).canApprove
+      ? "Selesai"
+      : "Menunggu konfirmasi DoD";
   return p.done ||
     plan.tasks.some(
       (t) => t.milestoneIds.includes(m.id) && t.status === "in_progress",
@@ -244,8 +395,20 @@ export function setTaskStatus(
   id: string,
   status: TaskStatus,
 ): PlanningData {
+  const target = plan.tasks.find((t) => t.id === id);
+  const reopening = target?.status === "done" && status !== "done";
+  const affectedMilestones = reopening
+    ? new Set(target.milestoneIds)
+    : undefined;
   return {
     ...plan,
+    milestones: affectedMilestones
+      ? plan.milestones.map((m) =>
+          affectedMilestones.has(m.id) && m.manuallyApproved
+            ? { ...m, manuallyApproved: false }
+            : m,
+        )
+      : plan.milestones,
     tasks: plan.tasks.map((t) => {
       if (t.id !== id) return t;
       const { completedAt: previous, ...rest } = t;
@@ -254,6 +417,25 @@ export function setTaskStatus(
         : { ...rest, status };
     }),
   };
+}
+export function toggleTaskCompletion(
+  plan: PlanningData,
+  id: string,
+  checked: boolean,
+  previousStatuses: Map<string, TaskStatus>,
+): PlanningData {
+  const current = plan.tasks.find((t) => t.id === id);
+  if (!current) return plan;
+  if (checked) {
+    if (current.status !== "done") {
+      previousStatuses.set(id, current.status);
+    }
+    return setTaskStatus(plan, id, "done");
+  }
+  const previous = previousStatuses.get(id);
+  const restored: TaskStatus =
+    previous && previous !== "done" ? previous : "todo";
+  return setTaskStatus(plan, id, restored);
 }
 export function removeTask(plan: PlanningData, id: string): PlanningData {
   return {
@@ -285,6 +467,7 @@ export function removeMilestone(plan: PlanningData, id: string): PlanningData {
   };
 }
 export function weeklyPlan(plan: PlanningData) {
+  if (!plan.milestones.length && !plan.tasks.length) return [];
   const dates = [
     plan.targetDate,
     ...plan.milestones.map((m) => m.startDate),
@@ -311,10 +494,30 @@ export function weeklyPlan(plan: PlanningData) {
     };
   });
 }
+export function parseMilestoneLink(
+  hash: string,
+  search: string,
+  plan: PlanningData,
+): string | null {
+  const hashMatch = hash.match(/^#milestone=(.+)$/);
+  let candidate: string | null = null;
+  if (hashMatch) {
+    try {
+      candidate = decodeURIComponent(hashMatch[1]);
+    } catch {
+      return null;
+    }
+  } else {
+    candidate = new URLSearchParams(search).get("milestone");
+  }
+  if (!candidate) return null;
+  return plan.milestones.some((m) => m.id === candidate) ? candidate : null;
+}
+
 export function planningStages(plan: PlanningData): Stage[] {
   return plan.milestones.map((m) => ({
     id: m.id,
-    name: `${m.name} · ${milestoneProgress(plan, m.id).percent}%`,
+    name: m.name,
     items: plan.tasks
       .filter((t) => t.milestoneIds.includes(m.id))
       .map((t) => ({
@@ -325,7 +528,7 @@ export function planningStages(plan: PlanningData): Stage[] {
           formatDate(t.dueDate),
           t.assignee,
           t.expectedOutput,
-          blockedBy(plan, t).length ? "Menunggu dependensi" : "",
+          blockedBy(plan, t).length ? "Menunggu tugas lain" : "",
         ]
           .filter(Boolean)
           .join(" · "),

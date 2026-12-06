@@ -35,6 +35,7 @@ export function PlanningDateField({
   const id = useId();
   const [open, setOpen] = useState(false);
   const [month, setMonth] = useState("");
+  const [yearDraft, setYearDraft] = useState("");
   const [focusedDate, setFocusedDate] = useState("");
   const calendarRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -55,6 +56,7 @@ export function PlanningDateField({
   function showCalendar() {
     const date = isCalendarDate(value) ? value : today;
     setMonth(date.slice(0, 7));
+    setYearDraft(date.slice(0, 4));
     setFocusedDate(date);
     focusDay.current = true;
     setOpen(true);
@@ -72,6 +74,7 @@ export function PlanningDateField({
 
   function changeMonth(next: string) {
     setMonth(next);
+    setYearDraft(next.slice(0, 4));
     setFocusedDate(`${next}-01`);
   }
 
@@ -99,6 +102,7 @@ export function PlanningDateField({
     focusDay.current = true;
     setFocusedDate(next);
     setMonth(next.slice(0, 7));
+    setYearDraft(next.slice(0, 4));
   }
 
   return (
@@ -178,12 +182,13 @@ export function PlanningDateField({
               ))}
             </PlanningSelect>
             <input
-              type="number"
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={4}
               aria-label="Tahun kalender"
-              min={1}
-              max={9999}
               className={`${CONTROL} max-w-20 shrink-0 px-2`}
-              value={Number(month.slice(0, 4))}
+              value={yearDraft}
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
                   event.preventDefault();
@@ -195,11 +200,24 @@ export function PlanningDateField({
                 }
               }}
               onChange={(event) => {
-                const year = event.target.valueAsNumber;
-                if (Number.isInteger(year) && year >= 1 && year <= 9999)
-                  changeMonth(
-                    `${String(year).padStart(4, "0")}-${month.slice(5)}`,
-                  );
+                const cleaned = event.target.value.replace(/\D/g, "").slice(0, 4);
+                setYearDraft(cleaned);
+                if (cleaned.length === 4) {
+                  const year = Number(cleaned);
+                  if (Number.isInteger(year) && year >= 1 && year <= 9999) {
+                    setMonth(`${cleaned}-${month.slice(5)}`);
+                    setFocusedDate(`${cleaned}-${month.slice(5)}-01`);
+                  }
+                }
+              }}
+              onBlur={() => {
+                if (
+                  yearDraft.length !== 4 ||
+                  !Number.isInteger(Number(yearDraft)) ||
+                  Number(yearDraft) < 1
+                ) {
+                  setYearDraft(month.slice(0, 4));
+                }
               }}
             />
             <button
@@ -226,7 +244,7 @@ export function PlanningDateField({
                 aria-pressed={date === value}
                 aria-current={date === today ? "date" : undefined}
                 tabIndex={date === focusedDate ? 0 : -1}
-                className={`min-h-11 rounded-lg text-sm active:brightness-90 ${date === value ? "bg-green text-white hover:bg-green-deep" : "text-ink hover:bg-paper"} ${!date.startsWith(month) ? "underline decoration-line underline-offset-4" : ""}`}
+                className={`min-h-11 rounded-lg text-sm active:brightness-90 ${date === value ? "bg-green text-white hover:bg-green-deep" : date.startsWith(month) ? "text-ink hover:bg-paper" : "text-muted hover:bg-paper"}`}
                 onClick={() => chooseDate(date)}
                 onKeyDown={(event) => handleDayKey(event, date)}
               >

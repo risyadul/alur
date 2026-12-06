@@ -1,9 +1,9 @@
 import { Fragment } from "react";
 import type { Stage } from "@/lib/types";
 import {
-  MAP,
   descKey,
   itemKey,
+  stageKey,
   stageRole,
   type MapLayout,
 } from "@/lib/map-layout";
@@ -13,9 +13,14 @@ import { DescNode, ItemNode, StageNode } from "./MapNodes";
 type Props = {
   stages: Stage[];
   sequential?: boolean;
+  itemUnit?: string;
+  showPercent?: boolean;
+  hasSelectLayout?: boolean;
+  isExport?: boolean;
   layout: MapLayout;
   collapsedIds: ReadonlySet<string>;
   /** Dibiarkan kosong saat dipakai pohon ekspor — di sana peta tidak interaktif. */
+  onSelectStage?: (stageId: string) => void;
   onToggleStage?: (stageId: string) => void;
 };
 
@@ -29,8 +34,13 @@ export function MapContent({
   stages,
   layout,
   collapsedIds,
+  onSelectStage,
   onToggleStage,
-  sequential,
+  sequential = true,
+  itemUnit = "isi",
+  showPercent = false,
+  hasSelectLayout = false,
+  isExport = false,
 }: Props) {
   return (
     <>
@@ -54,7 +64,18 @@ export function MapContent({
                 doneCount={stage.items.filter((it) => it.done).length}
                 role={stageRole(i, stages.length)}
                 isCollapsed={isCollapsed}
-                onToggle={() => onToggleStage?.(stage.id)}
+                measureKey={stageKey(stage.id)}
+                sequential={sequential}
+                itemUnit={itemUnit}
+                showPercent={showPercent}
+                hasSelectLayout={hasSelectLayout}
+                isExport={isExport}
+                onSelect={
+                  onSelectStage ? () => onSelectStage(stage.id) : undefined
+                }
+                onToggle={
+                  onToggleStage ? () => onToggleStage(stage.id) : undefined
+                }
               />
             </div>
 
@@ -68,7 +89,7 @@ export function MapContent({
               style={{
                 opacity: isCollapsed ? 0 : 1,
                 transform: isCollapsed ? "scale(0.97)" : "none",
-                transformOrigin: `${sl.trunkX}px ${MAP.SH}px`,
+                transformOrigin: `${sl.trunkX}px ${sl.stageH}px`,
                 pointerEvents: isCollapsed ? "none" : "auto",
               }}
               aria-hidden={isCollapsed}

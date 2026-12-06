@@ -1,6 +1,6 @@
 import {
   dayNumber,
-  formatDate,
+  formatDateRange,
   milestoneProgress,
   milestoneStatus,
   type PlanningData,
@@ -14,6 +14,7 @@ type Props = {
   plan: PlanningData;
   busy: boolean;
   onSave: SavePlanning;
+  onToggleTask?: (taskId: string, checked: boolean) => void;
   onSelectMilestone: (id: string) => void;
   onTimeline: () => void;
   onWeekly: () => void;
@@ -24,6 +25,7 @@ export function PlanningOverview({
   plan,
   busy,
   onSave,
+  onToggleTask,
   onSelectMilestone,
   onTimeline,
   onWeekly,
@@ -67,6 +69,7 @@ export function PlanningOverview({
           plan={plan}
           busy={busy}
           onSave={onSave}
+          onToggleTask={onToggleTask}
           emptyMessage={
             plan.tasks.length
               ? "Semua tugas selesai. Periksa kriteria selesai di Rencana."
@@ -124,8 +127,7 @@ export function PlanningOverview({
                           {m.name}
                         </span>
                         <span className="planning-milestone-dates">
-                          {formatDate(m.startDate)} sampai{" "}
-                          {formatDate(m.endDate)}
+                          {formatDateRange(m.startDate, m.endDate)}
                         </span>
                         <span className="planning-roadmap-track">
                           <span

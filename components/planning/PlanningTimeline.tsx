@@ -3,6 +3,7 @@ import {
   addDays,
   dayNumber,
   formatDate,
+  formatDateRange,
   mondayOf,
   type PlanningData,
   type PlanningTask,
@@ -31,6 +32,7 @@ export function PlanningTimeline({
   const from = mondayOf(allDates[0]);
   const to = allDates.at(-1)!;
   const span = dayNumber(to) - dayNumber(from) + 1;
+  const endPad = 72;
   const width = Math.max(520, span * (scale === "week" ? 18 : 5));
   const position = (date: string) =>
     ((dayNumber(date) - dayNumber(from)) / span) * 100;
@@ -113,7 +115,9 @@ export function PlanningTimeline({
         >
           <div
             className="planning-timeline-table"
-            style={{ width: `calc(${width}px + var(--timeline-label-width))` }}
+            style={{
+              width: `calc(${width + endPad}px + var(--timeline-label-width))`,
+            }}
           >
             <div className="planning-timeline-head">
               <div className="planning-timeline-label">
@@ -139,14 +143,14 @@ export function PlanningTimeline({
                 >
                   <span className="planning-timeline-title">{m.name}</span>
                   <span className="planning-timeline-meta">
-                    {formatDate(m.startDate)} sampai {formatDate(m.endDate)}
+                    {formatDateRange(m.startDate, m.endDate)}
                   </span>
                 </button>
                 <div className="planning-timeline-axis">
                   {grid}
                   <button
                     onClick={() => onSelectMilestone(m.id)}
-                    aria-label={`${m.name}, ${formatDate(m.startDate)} sampai ${formatDate(m.endDate)}`}
+                    aria-label={`${m.name}, ${formatDateRange(m.startDate, m.endDate)}`}
                     className="planning-timeline-bar"
                     style={bar(m.startDate, m.endDate)}
                   >

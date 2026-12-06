@@ -4,17 +4,28 @@ import { useCallback, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   createBlankPlanning,
-  createWeddingPlanning,
+  createWeddingPlanningForDate,
   SCENARIOS,
+  TEMPLATE_MIN_DAYS,
+  TEMPLATE_MIN_WEEKS,
+  TEMPLATE_SPAN_DAYS,
+  WEDDING_QUICK_DATES,
+  weddingScheduleFeasibility,
 } from "@/lib/planning-template";
 import {
+  addDays,
+  formatDate,
   isCalendarDate,
+  todayDate,
   type PlanningData,
-  type ScenarioId,
 } from "@/lib/planning";
 import { PlanningView } from "./planning/PlanningView";
 import { PlanningDateField } from "./planning/PlanningDateField";
-import { PlanningField, PlanningSelect } from "./planning/PlanningFields";
+import {
+  formatDateRange,
+  PlanningField,
+  PlanningSelect,
+} from "./planning/PlanningFields";
 import type { FlowTab, Item } from "@/lib/types";
 import { useFlowsConvex } from "@/hooks/use-flows-convex";
 import { Dashboard } from "./dashboard/Dashboard";
@@ -22,7 +33,7 @@ import { FlowView } from "./flow/FlowView";
 import { Button } from "./ui/Button";
 import { Field } from "./ui/Field";
 import { Sheet } from "./ui/Sheet";
-import { Trash } from "./ui/icons";
+import { Check, Trash } from "./ui/icons";
 
 type Dialog =
   | { kind: "none" }
@@ -35,6 +46,14 @@ const CLOSED: Dialog = { kind: "none" };
 
 interface Props {
   initialFlowId?: string | null;
+}
+
+function defaultWeddingDate(): string {
+  const today = todayDate();
+  if (weddingScheduleFeasibility(SCENARIOS.may.targetDate, today).level !== "err") {
+    return SCENARIOS.may.targetDate;
+  }
+  return addDays(today, TEMPLATE_SPAN_DAYS);
 }
 
 /**
@@ -69,17 +88,35 @@ export function AlurApp({ initialFlowId = null }: Props) {
   const [flowDraft, setFlowDraft] = useState({ name: "", tujuan: "" });
   const [flowMode, setFlowMode] = useState<"standard" | "planning">("standard");
   const [template, setTemplate] = useState<"blank" | "wedding">("blank");
-  const [scenario, setScenario] = useState<ScenarioId>("may");
+  const [weddingDate, setWeddingDate] = useState<string>(() =>
+    defaultWeddingDate(),
+  );
   const [targetDate, setTargetDate] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
   const [itemDraft, setItemDraft] = useState({ text: "", desc: "" });
+  const weddingFeasibility = useMemo(
+    () => weddingScheduleFeasibility(weddingDate),
+    [weddingDate],
+  );
+  const weddingPreview = useMemo(() => {
+    if (
+      flowMode !== "planning" ||
+      template !== "wedding" ||
+      !isCalendarDate(weddingDate) ||
+      weddingFeasibility.level === "err"
+    ) {
+      return null;
+    }
+    return createWeddingPlanningForDate(weddingDate);
+  }, [flowMode, template, weddingDate, weddingFeasibility.level]);
   const canCreate =
     !!flowDraft.name.trim() &&
     !creating &&
     (flowMode !== "planning" ||
-      template !== "blank" ||
-      isCalendarDate(targetDate));
+      (template === "wedding"
+        ? isCalendarDate(weddingDate) && weddingFeasibility.level !== "err"
+        : isCalendarDate(targetDate)));
 
   const current = useMemo(
     () => flows.find((f) => f.id === currentId || f._id === currentId) ?? null,
@@ -98,7 +135,7 @@ export function AlurApp({ initialFlowId = null }: Props) {
       if (flowMode === "planning") {
         planning =
           template === "wedding"
-            ? createWeddingPlanning(scenario)
+            ? createWeddingPlanningForDate(weddingDate)
             : createBlankPlanning(targetDate);
       }
       const newId = await createFlow(name, flowDraft.tujuan, planning);
@@ -227,6 +264,7 @@ export function AlurApp({ initialFlowId = null }: Props) {
             setFlowDraft({ name: "", tujuan: "" });
             setFlowMode("standard");
             setTemplate("blank");
+            setWeddingDate(defaultWeddingDate());
             setTargetDate("");
             setCreateError("");
             setDialog({ kind: "buat" });
@@ -261,7 +299,13 @@ export function AlurApp({ initialFlowId = null }: Props) {
                 onClick={handleCreate}
                 disabled={!canCreate}
               >
-                {creating ? "Membuat…" : "Buat alur"}
+                {creating
+                  ? "Membuat…"
+                  : flowMode === "planning" &&
+                      template === "wedding" &&
+                      weddingFeasibility.level === "warn"
+                    ? `Buat dengan ${weddingFeasibility.weeks} minggu`
+                    : "Buat alur"}
               </Button>
             </div>
           </>
@@ -312,15 +356,117 @@ export function AlurApp({ initialFlowId = null }: Props) {
               </PlanningSelect>
             </PlanningField>
             {template === "wedding" ? (
-              <PlanningField label="Skenario target">
-                <PlanningSelect
-                  value={scenario}
-                  onChange={(e) => setScenario(e.target.value as ScenarioId)}
-                >
-                  <option value="march">{SCENARIOS.march.label}</option>
-                  <option value="may">{SCENARIOS.may.label}</option>
-                </PlanningSelect>
-              </PlanningField>
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-2">
+                  <span className="t-label text-ink">Pilihan cepat</span>
+                  <div
+                    role="group"
+                    aria-label="Pilihan cepat tanggal pernikahan"
+                    className="flex flex-wrap gap-2"
+                  >
+                    {WEDDING_QUICK_DATES.map((quick) => {
+                      const active = weddingDate === quick.date;
+                      return (
+                        <button
+                          key={quick.date}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setWeddingDate(quick.date)}
+                          className={`t-body-sm inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-2 font-medium transition-colors ${
+                            active
+                              ? "border-green bg-green-soft text-green-deep"
+                              : "border-[#8b857b] bg-surface text-ink hover:bg-paper"
+                          }`}
+                        >
+                          {active && <Check width={14} height={14} />}
+                          {quick.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <PlanningDateField
+                  label="Tanggal pernikahan"
+                  required
+                  value={weddingDate}
+                  onChange={setWeddingDate}
+                />
+                {isCalendarDate(weddingDate) && (
+                  <div
+                    role="status"
+                    className={`t-body-sm rounded-lg px-3.5 py-3 ${
+                      weddingFeasibility.level === "err"
+                        ? "border border-dashed border-[#8b857b] bg-line-2 text-ink"
+                        : weddingFeasibility.level === "warn"
+                          ? "border-l-2 border-amber-rule bg-amber-soft text-amber-ink"
+                          : "bg-green-soft text-green-deep"
+                    }`}
+                  >
+                    {weddingFeasibility.level === "err" ? (
+                      <>
+                        <strong className="font-semibold">
+                          Tanggal terlalu dekat.
+                        </strong>{" "}
+                        Pilih tanggal minimal 2 minggu dari hari ini (
+                        {formatDate(addDays(todayDate(), TEMPLATE_MIN_DAYS))}{" "}
+                        atau sesudahnya).
+                      </>
+                    ) : weddingFeasibility.level === "warn" ? (
+                      <>
+                        <strong className="font-semibold">
+                          Terlalu sedikit minggu: hanya{" "}
+                          {weddingFeasibility.weeks} minggu sampai{" "}
+                          {formatDate(weddingDate)}.
+                        </strong>{" "}
+                        Template butuh sekitar {TEMPLATE_MIN_WEEKS} minggu.
+                        Semua rentang dipadatkan, jadi beberapa tugas jatuh di
+                        minggu yang sama.
+                      </>
+                    ) : weddingFeasibility.level === "tight" ? (
+                      <>
+                        <strong className="font-semibold">
+                          {weddingFeasibility.weeks} minggu tersedia.
+                        </strong>{" "}
+                        Sedikit lebih pendek dari 28 minggu ideal, jadi rentang
+                        milestone dipadatkan dan milestone pertama mulai hari
+                        ini.
+                      </>
+                    ) : (
+                      <>
+                        <strong className="font-semibold">
+                          {weddingFeasibility.weeks} minggu tersedia.
+                        </strong>{" "}
+                        Cukup untuk jadwal template penuh (28 minggu).
+                      </>
+                    )}
+                  </div>
+                )}
+                {weddingPreview && (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="t-label text-ink">Jadwal usulan</span>
+                    <ul className="divide-y divide-line-2 overflow-hidden rounded-lg border border-line bg-surface">
+                      {weddingPreview.milestones.map((m, idx) => (
+                        <li
+                          key={m.id}
+                          className="t-body-sm grid grid-cols-[24px_1fr_auto] items-baseline gap-2 px-3 py-2"
+                        >
+                          <span className="font-serif font-semibold text-muted">
+                            {String(idx + 1).padStart(2, "0")}
+                          </span>
+                          <span className="text-ink">{m.name}</span>
+                          <span className="t-meta whitespace-nowrap text-muted">
+                            {formatDateRange(m.startDate, m.endDate)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="t-meta text-muted">
+                      31 tugas ikut dijadwalkan mundur dari tanggal pernikahan.
+                      Semuanya bisa diubah setelah rencana dibuat.
+                    </p>
+                  </div>
+                )}
+              </div>
             ) : (
               <PlanningDateField
                 label="Tanggal target (wajib)"
@@ -425,8 +571,8 @@ export function AlurApp({ initialFlowId = null }: Props) {
         </p>
         <div className="flex gap-2.5 pt-1">
           <Button
-            variant="teks"
-            className="flex-1 text-danger"
+            variant="teks-bahaya"
+            className="flex-1"
             onClick={handleRemoveItem}
           >
             Hapus isi

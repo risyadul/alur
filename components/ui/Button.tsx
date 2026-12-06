@@ -1,6 +1,11 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-export type ButtonVariant = "primer" | "sekunder" | "teks" | "bahaya";
+export type ButtonVariant =
+  | "primer"
+  | "sekunder"
+  | "teks"
+  | "teks-bahaya"
+  | "bahaya";
 
 type Props = {
   variant?: ButtonVariant;
@@ -11,6 +16,7 @@ const VARIANTS: Record<ButtonVariant, string> = {
   primer: "bg-green text-surface hover:bg-green-deep",
   sekunder: "bg-surface text-ink border border-[#8b857b] hover:bg-paper",
   teks: "text-green-deep hover:bg-green-soft",
+  "teks-bahaya": "text-danger hover:bg-danger-soft",
   bahaya: "bg-danger text-surface hover:brightness-95",
 };
 
