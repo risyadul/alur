@@ -908,9 +908,15 @@ test.describe("Planning localStorage harness", () => {
     const resetY = await page.evaluate(() => window.scrollY);
     expect(resetY).toBeLessThanOrEqual(tabBarTop + 2);
 
-    // Return to Ringkasan and verify Ubah alur is in Lainnya on mobile only
+    // Return to Ringkasan and verify tab strip scrolls back to scrollLeft 0 with right-only fade
     await page.getByRole("tab", { name: "Ringkasan" }).click();
     await page.evaluate(() => window.scrollTo(0, 0));
+    const resetTabScroll = await page.evaluate(() => {
+      const el = document.querySelector<HTMLElement>(".planning-tabs-scroll")!;
+      return { scrollLeft: el.scrollLeft, fade: el.dataset.fade };
+    });
+    expect(resetTabScroll.scrollLeft).toBe(0);
+    expect(resetTabScroll.fade).toBe("right");
     await expect(
       page
         .locator(".planning-topbar")

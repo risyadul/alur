@@ -455,6 +455,7 @@
   padding: 0 16px;
 }
 .planning-tabs-scroll {
+  position: relative;
   overflow-x: auto;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
