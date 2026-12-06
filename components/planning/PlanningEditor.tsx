@@ -179,11 +179,7 @@ export function PlanningEditor({
             : index === 0;
           const milestoneTasks = plan.tasks
             .filter((t) => t.milestoneIds.includes(m.id))
-            .sort(
-              (a, b) =>
-                a.dueDate.localeCompare(b.dueDate) ||
-                a.title.localeCompare(b.title, "id"),
-            );
+            .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
           return (
             <details
               key={m.id}

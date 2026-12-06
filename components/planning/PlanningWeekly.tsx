@@ -34,11 +34,7 @@ export function PlanningWeekly({
 }: WeeklyProps) {
   const overdue = tasks
     .filter((t) => isTaskLate(t, today))
-    .sort(
-      (a, b) =>
-        a.dueDate.localeCompare(b.dueDate) ||
-        a.title.localeCompare(b.title, "id"),
-    );
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const visibleIds = new Set(tasks.map((t) => t.id));
   const weeks = weeklyPlan(plan);
 
@@ -103,11 +99,7 @@ export function PlanningWeekly({
             .map((week) => {
               const filtered = week.tasks
                 .filter((t) => visibleIds.has(t.id))
-                .sort(
-                  (a, b) =>
-                    a.dueDate.localeCompare(b.dueDate) ||
-                    a.title.localeCompare(b.title, "id"),
-                );
+                .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
               const p = progress(filtered);
               const current = week.startDate <= today && week.endDate >= today;
               return (

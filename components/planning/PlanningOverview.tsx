@@ -38,11 +38,7 @@ export function PlanningOverview({
 }: Props) {
   const nextTasks = plan.tasks
     .filter((t) => t.status !== "done")
-    .sort(
-      (a, b) =>
-        a.dueDate.localeCompare(b.dueDate) ||
-        a.title.localeCompare(b.title, "id"),
-    )
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
     .slice(0, 4);
   const dates = plan.milestones.flatMap((m) => [m.startDate, m.endDate]).sort();
   const first = dates[0] || plan.targetDate;

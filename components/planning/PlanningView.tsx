@@ -380,11 +380,7 @@ export function PlanningView({
       selected
         ? plan.tasks
             .filter((t) => t.milestoneIds.includes(selected.id))
-            .sort(
-              (a, b) =>
-                a.dueDate.localeCompare(b.dueDate) ||
-                a.title.localeCompare(b.title, "id"),
-            )
+            .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
         : [],
     [plan.tasks, selected],
   );
