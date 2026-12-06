@@ -1165,4 +1165,439 @@ test.describe("Planning localStorage harness", () => {
     expect(afterRefusal.shared3Status).toBe("done");
     expect(afterRefusal.m1Name).toBe("Persiapan awal");
   });
+
+  test("shared milestone header, task row chips, ghost Penanggung jawab action, and unified late attention style across all five views", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await clearLocalAlur(page);
+
+    // Seed schemaVersion 1 plan with late, unassigned, waiting, long-Hasil, and all 4 milestone statuses
+    await page.evaluate(() => {
+      const seeded = {
+        schemaVersion: 1,
+        flows: [
+          {
+            id: "shared-visuals-e2e",
+            name: "Menuju Pernikahan",
+            tujuan: "Uji tampilan bersama",
+            createdAt: 1762646400000,
+            type: "planning",
+            stages: [],
+            planning: {
+              schemaVersion: 1,
+              templateId: "wedding",
+              scenarioId: "may",
+              targetDate: "2027-05-22",
+              milestones: [
+                {
+                  id: "M1",
+                  templateKey: "M1",
+                  name: "Persiapan awal",
+                  description: "Tahap pembuka",
+                  startDate: "2026-11-09",
+                  endDate: "2026-12-27",
+                  definitionOfDone: ["Pertemuan keluarga terlaksana"],
+                  manuallyApproved: false,
+                },
+                {
+                  id: "M2",
+                  templateKey: "M2",
+                  name: "Persiapan acara",
+                  startDate: "2026-11-09",
+                  endDate: "2027-02-28",
+                  definitionOfDone: ["Tanggal disepakati"],
+                  manuallyApproved: true,
+                },
+                {
+                  id: "M3",
+                  templateKey: "M3",
+                  name: "Kesiapan & keselarasan",
+                  startDate: "2027-01-04",
+                  endDate: "2027-03-28",
+                  definitionOfDone: ["Konseling selesai"],
+                  manuallyApproved: false,
+                },
+                {
+                  id: "M4",
+                  templateKey: "M4",
+                  name: "Finalisasi & pelaksanaan",
+                  startDate: "2027-03-01",
+                  endDate: "2027-05-22",
+                  definitionOfDone: ["Dokumen diverifikasi"],
+                  manuallyApproved: false,
+                },
+              ],
+              tasks: [
+                {
+                  id: "t-done",
+                  title: "Koordinasikan pertemuan keluarga",
+                  milestoneIds: ["M1"],
+                  priority: "P1",
+                  status: "done",
+                  startDate: "2026-11-09",
+                  dueDate: "2026-11-15",
+                  dependencies: [],
+                  assignee: "Ibu Nadia",
+                  expectedOutput: "Jadwal pertemuan keluarga",
+                  completedAt: "2026-11-14",
+                },
+                {
+                  id: "t-late-unassigned",
+                  title: "Petakan peserta keluarga",
+                  milestoneIds: ["M1"],
+                  priority: "P1",
+                  status: "todo",
+                  startDate: "2026-11-16",
+                  dueDate: "2026-11-22",
+                  dependencies: [],
+                  expectedOutput:
+                    "Daftar lengkap seluruh peserta pertemuan keluarga inti maupun keluarga besar beserta catatan kebutuhan khususnya",
+                },
+                {
+                  id: "t-late-waiting",
+                  title: "Siapkan agenda pertemuan",
+                  milestoneIds: ["M1"],
+                  priority: "P0",
+                  status: "in_progress",
+                  startDate: "2026-11-16",
+                  dueDate: "2026-11-22",
+                  dependencies: ["t-late-unassigned"],
+                  assignee: "Nadia",
+                  expectedOutput: "Agenda dan daftar pertanyaan keluarga",
+                },
+                {
+                  id: "t-m2-done",
+                  title: "Sepakati tanggal",
+                  milestoneIds: ["M2"],
+                  priority: "P1",
+                  status: "done",
+                  dueDate: "2026-12-10",
+                  dependencies: [],
+                  assignee: "Ayah Fikri",
+                  completedAt: "2026-12-05",
+                },
+                {
+                  id: "t-m3-done",
+                  title: "Ikuti konseling pranikah",
+                  milestoneIds: ["M3"],
+                  priority: "P0",
+                  status: "done",
+                  dueDate: "2027-02-10",
+                  dependencies: [],
+                  assignee: "Berdua",
+                  completedAt: "2026-12-06",
+                },
+                {
+                  id: "t-m4-todo",
+                  title: "Verifikasi dokumen akad",
+                  milestoneIds: ["M4"],
+                  priority: "P0",
+                  status: "todo",
+                  dueDate: "2027-04-20",
+                  dependencies: ["t-late-waiting"],
+                  assignee: "Fikri",
+                },
+              ],
+            },
+          },
+        ],
+      };
+      window.localStorage.setItem("alurflow:data", JSON.stringify(seeded));
+    });
+    await page.goto("/f/shared-visuals-e2e", { waitUntil: "networkidle" });
+    await expect(
+      page.getByRole("heading", { name: "Menuju Pernikahan" }),
+    ).toBeVisible();
+
+    const AMBER_SOFT = "rgb(244, 231, 203)";
+    const AMBER_INK = "rgb(111, 74, 15)";
+    const AMBER_RULE = "rgb(180, 123, 34)";
+    const DANGER = "rgb(180, 85, 47)";
+
+    async function assertSharedMilestoneHeaders(variant: string) {
+      const headers = page.locator(`[data-milestone-header="${variant}"]`);
+      await expect(headers).toHaveCount(4);
+      await expect(headers.nth(0)).toContainText("01");
+      await expect(headers.nth(0)).toContainText("Persiapan awal");
+      await expect(headers.nth(0)).toContainText("Berjalan");
+      await expect(headers.nth(0)).toContainText("1/3 tugas");
+      await expect(headers.nth(0).locator("[data-milestone-progress-bar]")).toBeVisible();
+
+      await expect(headers.nth(1)).toContainText("02");
+      await expect(headers.nth(1)).toContainText("Selesai");
+      await expect(headers.nth(1)).toContainText("1/1 tugas");
+
+      await expect(headers.nth(2)).toContainText("03");
+      await expect(headers.nth(2)).toContainText("Menunggu pemeriksaan kriteria");
+      await expect(headers.nth(2)).toContainText("1/1 tugas");
+
+      await expect(headers.nth(3)).toContainText("04");
+      await expect(headers.nth(3)).toContainText("Belum dimulai");
+      await expect(headers.nth(3)).toContainText("0/1 tugas");
+    }
+
+    async function assertChipOrder(
+      row: ReturnType<Page["locator"]>,
+      expectedKinds: string[],
+    ) {
+      const kinds = await row
+        .locator("[data-task-chips] [data-chip]")
+        .evaluateAll((els) => els.map((el) => el.getAttribute("data-chip")));
+      expect(kinds).toEqual(expectedKinds);
+    }
+
+    // 1. RINGKASAN: shared roadmap headers + shared task rows + cross-milestone chips + late attention
+    await assertSharedMilestoneHeaders("roadmap");
+    const ringkasanWaitingRow = page.locator(
+      '[data-task-row][data-task-id="t-late-waiting"]',
+    );
+    await expect(ringkasanWaitingRow).toHaveAttribute("data-attention", "late");
+    await assertChipOrder(ringkasanWaitingRow, [
+      "assignee",
+      "priority",
+      "status",
+      "waiting",
+      "milestone",
+    ]);
+    await expect(ringkasanWaitingRow).toContainText("Terlambat 14 hari");
+    await expect(ringkasanWaitingRow).toContainText("Nadia");
+    await expect(ringkasanWaitingRow).toContainText("Utama");
+    await expect(ringkasanWaitingRow).toContainText("Berjalan");
+    await expect(ringkasanWaitingRow).toContainText(
+      "Menunggu: Petakan peserta keluarga",
+    );
+
+    const ringkasanLateStyle = await ringkasanWaitingRow.evaluate((el) => {
+      const due = el.querySelector<HTMLElement>("[data-task-due]")!;
+      const rowCs = getComputedStyle(el);
+      const dueCs = getComputedStyle(due);
+      return {
+        bg: rowCs.backgroundColor,
+        shadow: rowCs.boxShadow,
+        dueColor: dueCs.color,
+      };
+    });
+    expect(ringkasanLateStyle.bg).toBe(AMBER_SOFT);
+    expect(ringkasanLateStyle.shadow).toContain(AMBER_RULE);
+    expect(ringkasanLateStyle.dueColor).toBe(AMBER_INK);
+
+    // Long Hasil text is truncated visually while preserving full text in title attribute
+    const ringkasanUnassignedRow = page.locator(
+      '[data-task-row][data-task-id="t-late-unassigned"]',
+    );
+    const outputEl = ringkasanUnassignedRow.locator("[data-task-output]");
+    await expect(outputEl).toHaveAttribute(
+      "title",
+      "Daftar lengkap seluruh peserta pertemuan keluarga inti maupun keluarga besar beserta catatan kebutuhan khususnya",
+    );
+    const outputStyle = await outputEl.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        overflow: cs.overflow,
+        textOverflow: cs.textOverflow,
+        whiteSpace: cs.whiteSpace,
+      };
+    });
+    expect(outputStyle).toEqual({
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      whiteSpace: "nowrap",
+    });
+
+    // Ghost "+ Penanggung jawab" chip is keyboard reachable, >=44px tall, and opens & focuses Penanggung jawab
+    const ghostBtn = ringkasanUnassignedRow.getByRole("button", {
+      name: "Tambah penanggung jawab untuk Petakan peserta keluarga",
+    });
+    await expect(ghostBtn).toBeVisible();
+    const ghostBox = await ghostBtn.boundingBox();
+    expect(ghostBox).not.toBeNull();
+    expect(ghostBox!.height).toBeGreaterThanOrEqual(44);
+    await ghostBtn.focus();
+    await expect(ghostBtn).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    const taskDialog = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(taskDialog).toBeVisible();
+    const assigneeInput = taskDialog.getByLabel("Penanggung jawab");
+    await expect(assigneeInput).toBeVisible();
+    await expect(assigneeInput).toBeFocused();
+    // Full Hasil text is reachable in the form
+    await expect(taskDialog.getByLabel("Hasil yang diharapkan")).toHaveValue(
+      "Daftar lengkap seluruh peserta pertemuan keluarga inti maupun keluarga besar beserta catatan kebutuhan khususnya",
+    );
+    // Cancel without saving so unassigned ghost chip stays testable in other views
+    await taskDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(taskDialog).toBeHidden();
+
+    // Milestone detail sheet (opened from Ringkasan roadmap) also uses shared header & TaskRow
+    await page
+      .locator('[data-milestone-header="roadmap"][data-milestone-id="M1"]')
+      .click();
+    const detailDialog = page.getByRole("dialog", { name: "Persiapan awal" });
+    await expect(detailDialog).toBeVisible();
+    await expect(
+      detailDialog.locator('[data-milestone-header="detail"]'),
+    ).toBeVisible();
+    const detailWaitingRow = detailDialog.locator(
+      '[data-task-row][data-task-id="t-late-waiting"]',
+    );
+    await expect(detailWaitingRow).toHaveAttribute("data-attention", "late");
+    await assertChipOrder(detailWaitingRow, [
+      "assignee",
+      "priority",
+      "status",
+      "waiting",
+    ]);
+    // Ghost chip inside milestone detail opens Penanggung jawab and returns cleanly on close
+    await detailDialog
+      .getByRole("button", {
+        name: "Tambah penanggung jawab untuk Petakan peserta keluarga",
+      })
+      .click();
+    await expect(
+      page.getByRole("dialog", { name: "Ubah tugas" }).getByLabel("Penanggung jawab"),
+    ).toBeFocused();
+    await page
+      .getByRole("dialog", { name: "Ubah tugas" })
+      .getByRole("button", { name: "Batal" })
+      .click();
+    await expect(
+      page.getByRole("dialog", { name: "Persiapan awal" }),
+    ).toBeVisible();
+    await page
+      .getByRole("dialog", { name: "Persiapan awal" })
+      .getByRole("button", { name: "Tutup dialog" })
+      .click();
+
+    // 2. SUSUN: shared milestone card headers always visible (collapsed & open) + shared TaskRow
+    await page.getByRole("tab", { name: "Susun" }).click();
+    await assertSharedMilestoneHeaders("card");
+    const susunWaitingRow = page.locator(
+      '[data-task-row][data-task-id="t-late-waiting"]',
+    );
+    await expect(susunWaitingRow).toHaveAttribute("data-attention", "late");
+    await assertChipOrder(susunWaitingRow, [
+      "assignee",
+      "priority",
+      "status",
+      "waiting",
+    ]);
+    const susunLateBg = await susunWaitingRow.evaluate(
+      (el) => getComputedStyle(el).backgroundColor,
+    );
+    expect(susunLateBg).toBe(AMBER_SOFT);
+
+    // 3. MINGGUAN: overdue panel uses amber attention style (not danger red) + shared TaskRow
+    await page.getByRole("tab", { name: "Mingguan" }).click();
+    const overduePanel = page.locator(".planning-overdue");
+    await expect(overduePanel).toHaveAttribute("data-attention", "late");
+    const overdueStyle = await overduePanel.evaluate((el) => {
+      const head = el.querySelector<HTMLElement>(".planning-overdue-head")!;
+      const h3 = el.querySelector<HTMLElement>("h3")!;
+      return {
+        borderColor: getComputedStyle(el).borderTopColor,
+        headBg: getComputedStyle(head).backgroundColor,
+        headShadow: getComputedStyle(head).boxShadow,
+        headingColor: getComputedStyle(h3).color,
+      };
+    });
+    expect(overdueStyle.borderColor).not.toBe(DANGER);
+    expect(overdueStyle.headBg).toBe(AMBER_SOFT);
+    expect(overdueStyle.headShadow).toContain(AMBER_RULE);
+    expect(overdueStyle.headingColor).toBe(AMBER_INK);
+
+    const weeklyWaitingRow = overduePanel.locator(
+      '[data-task-row][data-task-id="t-late-waiting"]',
+    );
+    await assertChipOrder(weeklyWaitingRow, [
+      "assignee",
+      "priority",
+      "status",
+      "waiting",
+      "milestone",
+    ]);
+
+    // Assign a Penanggung jawab via ghost chip from Mingguan and confirm it persists across views
+    await overduePanel
+      .getByRole("button", {
+        name: "Tambah penanggung jawab untuk Petakan peserta keluarga",
+      })
+      .click();
+    const editFromWeekly = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(editFromWeekly.getByLabel("Penanggung jawab")).toBeFocused();
+    await editFromWeekly.getByLabel("Penanggung jawab").fill("Ayah Nadia");
+    await editFromWeekly.getByRole("button", { name: "Simpan" }).click();
+    await expect(editFromWeekly).toBeHidden();
+    await expect(
+      overduePanel.locator(
+        '[data-task-row][data-task-id="t-late-unassigned"] [data-chip="assignee"]',
+      ),
+    ).toContainText("Ayah Nadia");
+
+    // 4. TIMELINE: shared milestone headers + late attention style on late task rows
+    await page.getByRole("tab", { name: "Timeline" }).click();
+    await assertSharedMilestoneHeaders("timeline");
+    await page.getByLabel("Tampilkan tugas").check();
+    const tlLateRow = page.locator(
+      '[data-timeline-task-id="t-late-waiting"]',
+    );
+    await expect(tlLateRow).toHaveAttribute("data-attention", "late");
+    const tlLateStyle = await tlLateRow.evaluate((el) => {
+      const label = el.querySelector<HTMLElement>(".planning-timeline-label")!;
+      const due = el.querySelector<HTMLElement>(".planning-timeline-meta.is-late")!;
+      const bar = el.querySelector<HTMLElement>(".planning-timeline-taskbar")!;
+      return {
+        bg: getComputedStyle(label).backgroundColor,
+        shadow: getComputedStyle(label).boxShadow,
+        dueColor: getComputedStyle(due).color,
+        barBg: getComputedStyle(bar).backgroundColor,
+      };
+    });
+    expect(tlLateStyle.bg).toBe(AMBER_SOFT);
+    expect(tlLateStyle.shadow).toContain(AMBER_RULE);
+    expect(tlLateStyle.dueColor).toBe(AMBER_INK);
+    expect(tlLateStyle.barBg).toBe(AMBER_SOFT);
+
+    // 5. PETA: late item & desc nodes use the same amber attention style
+    await page.getByRole("tab", { name: "Peta" }).click();
+    await page.waitForTimeout(350);
+    const petaLateNode = page
+      .locator('[data-measure-key="i:M1-t-late-waiting"]')
+      .first();
+    await expect(petaLateNode).toHaveAttribute("data-attention", "late");
+    const petaStyle = await petaLateNode.evaluate((el) => {
+      const text = el.querySelector<HTMLElement>("span")!;
+      const cs = getComputedStyle(el);
+      return {
+        bg: cs.backgroundColor,
+        shadow: cs.boxShadow,
+        color: getComputedStyle(text).color,
+      };
+    });
+    expect(petaStyle.bg).toBe(AMBER_SOFT);
+    expect(petaStyle.shadow).toContain(AMBER_RULE);
+    expect(petaStyle.color).toBe(AMBER_INK);
+
+    // 6. MOBILE 390px: zero horizontal page overflow across all five views
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const tabName of [
+      "Ringkasan",
+      "Susun",
+      "Mingguan",
+      "Timeline",
+      "Peta",
+    ]) {
+      await page.getByRole("tab", { name: tabName }).click();
+      if (tabName === "Timeline") {
+        const showTasks = page.getByLabel("Tampilkan tugas");
+        if (!(await showTasks.isChecked())) await showTasks.check();
+      }
+      await page.waitForTimeout(150);
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      );
+      expect(overflow, `horizontal overflow on ${tabName} at 390px`).toBeLessThanOrEqual(0);
+    }
+  });
 });
