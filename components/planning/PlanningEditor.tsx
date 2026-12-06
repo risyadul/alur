@@ -45,6 +45,7 @@ export function PlanningEditor({
   openMilestoneIds,
   onToggleMilestoneOpen,
   focusedMilestone,
+  initialAddMilestone = false,
 }: {
   plan: PlanningData;
   today: string;
@@ -57,13 +58,24 @@ export function PlanningEditor({
   openMilestoneIds?: ReadonlySet<string>;
   onToggleMilestoneOpen?: (milestoneId: string, open: boolean) => void;
   focusedMilestone?: { id: string; seq: number } | null;
+  initialAddMilestone?: boolean;
 }) {
   const formId = useId();
   const [editingMilestone, setEditingMilestone] =
-    useState<PlanningMilestone | null>(null);
+    useState<PlanningMilestone | null>(() => {
+      if (!initialAddMilestone) return null;
+      const range = defaultMilestoneDateRange(plan.targetDate, today);
+      return {
+        id: createId(),
+        name: "",
+        startDate: range.startDate,
+        endDate: range.endDate,
+        definitionOfDone: [""],
+      };
+    });
   const [criteriaRows, setCriteriaRows] = useState<
     Array<{ key: string; value: string }>
-  >([]);
+  >(() => (initialAddMilestone ? [{ key: createId(), value: "" }] : []));
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState(false);
   const criteriaInputRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());

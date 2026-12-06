@@ -180,6 +180,7 @@ export function PlanningView({
   }
 
   function setTab(next: PlanningTab, { focusTab = false } = {}) {
+    setInitialAddMilestone(false);
     setActiveTab(next);
     setMenuOpen(false);
     setScenarioNotice("");
@@ -260,6 +261,12 @@ export function PlanningView({
     const linked = readInitialMilestoneLink(plan);
     return linked ? { id: linked, seq: 1 } : null;
   });
+  const [initialAddMilestone, setInitialAddMilestone] = useState(false);
+
+  function startAddingMilestone() {
+    setInitialAddMilestone(true);
+    setActiveTab("susun");
+  }
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -313,6 +320,7 @@ export function PlanningView({
   }, [updateTabFade]);
 
   function openMilestoneInEditor(milestoneId: string) {
+    setInitialAddMilestone(false);
     setSelectedId(null);
     setOpenMilestoneIds((prev) => {
       const next = new Set(prev);
@@ -935,6 +943,8 @@ export function PlanningView({
             onToggleTask={handleToggleTask}
             onEditTask={openTaskEditor}
             onSelectMilestone={setSelectedId}
+            onGoToMilestone={openMilestoneInEditor}
+            onAddMilestone={startAddingMilestone}
             onTimeline={() => setTab("timeline")}
             onWeekly={() => setTab("mingguan")}
             onEdit={() => setTab("susun")}
@@ -1001,6 +1011,7 @@ export function PlanningView({
               })
             }
             focusedMilestone={focusedMilestone}
+            initialAddMilestone={initialAddMilestone}
           />
         )}
         {(tab === "timeline" || tab === "mingguan") && (
