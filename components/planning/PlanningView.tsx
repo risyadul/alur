@@ -10,6 +10,7 @@ import type { PlanningFlow } from "@/lib/types";
 import type { StorageStatus } from "@/lib/storage";
 import {
   addDays,
+  applyTargetDateChange,
   blockedBy,
   canApproveMilestone,
   defaultPlanningTab,
@@ -22,11 +23,14 @@ import {
   planningCounts,
   planningStages,
   reconcileMilestoneApprovals,
+  resolveRetryPlan,
   resolveSavePillState,
+  saveFooterStatus,
   targetCountdown,
   todayDate,
   toggleTaskCompletion,
   validatePlanning,
+  type PendingSaveRetry,
   type PlanningData,
   type PlanningTab,
   type TaskStatus,
@@ -110,10 +114,13 @@ export function PlanningView({
   );
   const [menuOpen, setMenuOpen] = useState(false);
   const [tabFade, setTabFade] = useState<TabFadeState>("none");
+  const [today, setToday] = useState<string>(() => todayDate());
+  const [scenarioNotice, setScenarioNotice] = useState("");
+  const scenarioNoticeTimerRef = useRef<number | null>(null);
   const menuWrapRef = useRef<HTMLDivElement>(null);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const tabsWrapRef = useRef<HTMLElement>(null);
+  const pageHeaderRef = useRef<HTMLElement>(null);
   const tabsScrollRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Partial<Record<PlanningTab, HTMLButtonElement | null>>>(
     {},
@@ -141,19 +148,49 @@ export function PlanningView({
     );
   }, []);
 
+  const scrollTabIntoViewHorizontally = useCallback((targetTab: PlanningTab) => {
+    const scroller = tabsScrollRef.current;
+    const activeEl = tabRefs.current[targetTab];
+    if (!scroller || !activeEl) return;
+    const left = activeEl.offsetLeft;
+    const right = left + activeEl.offsetWidth;
+    if (left < scroller.scrollLeft) {
+      scroller.scrollLeft = left;
+    } else if (right > scroller.scrollLeft + scroller.clientWidth) {
+      scroller.scrollLeft = right - scroller.clientWidth;
+    }
+  }, []);
+
+  function showScenarioNotice(message: string) {
+    setScenarioNotice(message);
+    if (scenarioNoticeTimerRef.current !== null) {
+      window.clearTimeout(scenarioNoticeTimerRef.current);
+    }
+    scenarioNoticeTimerRef.current = window.setTimeout(() => {
+      setScenarioNotice("");
+      scenarioNoticeTimerRef.current = null;
+    }, 3000);
+  }
+
   function setTab(next: PlanningTab, { focusTab = false } = {}) {
     setActiveTab(next);
     setMenuOpen(false);
+    setScenarioNotice("");
     if (typeof window !== "undefined") {
-      const nav = tabsWrapRef.current;
-      if (nav && window.scrollY > nav.offsetTop) {
-        window.scrollTo({ top: nav.offsetTop });
+      const header = pageHeaderRef.current;
+      const tabBarTop = header
+        ? Math.max(
+            0,
+            Math.round(header.getBoundingClientRect().bottom + window.scrollY),
+          )
+        : 0;
+      if (window.scrollY > tabBarTop) {
+        window.scrollTo({ top: tabBarTop });
       }
     }
+    scrollTabIntoViewHorizontally(next);
     if (focusTab) {
-      const target = tabRefs.current[next];
-      target?.focus();
-      target?.scrollIntoView({ inline: "nearest", block: "nearest" });
+      tabRefs.current[next]?.focus({ preventScroll: true });
     }
   }
 
@@ -232,13 +269,29 @@ export function PlanningView({
   }, [menuOpen]);
 
   useEffect(() => {
-    tabRefs.current[tab]?.scrollIntoView({
-      inline: "nearest",
-      block: "nearest",
-    });
+    scrollTabIntoViewHorizontally(tab);
     const raf = window.requestAnimationFrame(updateTabFade);
     return () => window.cancelAnimationFrame(raf);
-  }, [tab, updateTabFade]);
+  }, [tab, scrollTabIntoViewHorizontally, updateTabFade]);
+
+  useEffect(() => {
+    const syncToday = () => {
+      const current = todayDate();
+      setToday((prev) => (prev === current ? prev : current));
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") syncToday();
+    };
+    window.addEventListener("focus", syncToday);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("focus", syncToday);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      if (scenarioNoticeTimerRef.current !== null) {
+        window.clearTimeout(scenarioNoticeTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const el = tabsScrollRef.current;
@@ -286,7 +339,7 @@ export function PlanningView({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
-  const [failedSavePlan, setFailedSavePlan] = useState<PlanningData | null>(
+  const [pendingRetry, setPendingRetry] = useState<PendingSaveRetry | null>(
     null,
   );
   const [error, setError] = useState("");
@@ -296,13 +349,14 @@ export function PlanningView({
   const [isEditingTarget, setIsEditingTarget] = useState(false);
   const isWeddingTemplate = plan.templateId === "wedding";
   const counts = useMemo(() => planningCounts(plan), [plan]);
-  const countdown = targetCountdown(plan.targetDate);
+  const countdown = targetCountdown(plan.targetDate, today);
   const activeScenario = useMemo(() => activeScenarioSelection(plan), [plan]);
   const savePillState = resolveSavePillState({
     busy,
-    saveFailed: failedSavePlan !== null,
+    saveFailed: pendingRetry !== null,
     storageStatus,
   });
+  const footerSave = saveFooterStatus({ pillState: savePillState, isRealtime });
   const tasks = plan.tasks.filter(
     (t) =>
       (!milestoneFilter || t.milestoneIds.includes(milestoneFilter)) &&
@@ -347,7 +401,10 @@ export function PlanningView({
   );
   async function save(
     next: PlanningData,
-    { inModal = false }: { inModal?: boolean } = {},
+    {
+      inModal = false,
+      retry,
+    }: { inModal?: boolean; retry?: PendingSaveRetry } = {},
   ): Promise<boolean> {
     if (saving.current) return false;
     const setErr = inModal ? setModalError : setError;
@@ -362,7 +419,7 @@ export function PlanningView({
     setErr("");
     try {
       await onSave(reconciled.plan);
-      setFailedSavePlan(null);
+      setPendingRetry(null);
       if (reconciled.resets.length > 0) {
         setResetReasons((prev) => {
           const updated = { ...prev };
@@ -374,7 +431,14 @@ export function PlanningView({
       }
       return true;
     } catch {
-      setFailedSavePlan(reconciled.plan);
+      setPendingRetry(
+        retry ?? {
+          kind: "snapshot",
+          source: inModal ? "target-modal" : "inline",
+          basePlan: plan,
+          nextPlan: reconciled.plan,
+        },
+      );
       setErr(
         "Perubahan belum tersimpan. Periksa koneksi dan coba simpan lagi.",
       );
@@ -385,17 +449,34 @@ export function PlanningView({
     }
   }
   async function handleRetrySave() {
-    await save(failedSavePlan ?? plan);
+    if (!pendingRetry) return;
+    const resolved = resolveRetryPlan(plan, pendingRetry);
+    if (!resolved) {
+      setPendingRetry(null);
+      setError(
+        "Rencana sudah diperbarui di tempat lain. Periksa perubahan terbaru lalu simpan lagi.",
+      );
+      return;
+    }
+    await save(resolved, { retry: pendingRetry });
   }
   async function saveTargetDate() {
-    const next: PlanningData = { ...plan, targetDate: targetDraft };
-    const matched =
-      plan.templateId === "wedding"
-        ? scenarioIdForTargetDate(targetDraft)
-        : undefined;
-    if (matched) next.scenarioId = matched;
-    else delete next.scenarioId;
-    if (await save(next, { inModal: true })) {
+    const draft = targetDraft;
+    const apply = (current: PlanningData) =>
+      applyTargetDateChange(
+        current,
+        draft,
+        current.templateId === "wedding"
+          ? scenarioIdForTargetDate(draft)
+          : undefined,
+      );
+    const next = apply(plan);
+    if (
+      await save(next, {
+        inModal: true,
+        retry: { kind: "transform", source: "target-modal", apply },
+      })
+    ) {
       setTargetDraft(next.targetDate);
       setIsEditingTarget(false);
     }
@@ -405,17 +486,22 @@ export function PlanningView({
     setIsEditingTarget(false);
     setModalError("");
     setTargetDraft(plan.targetDate);
+    setPendingRetry((prev) => (prev?.source === "target-modal" ? null : prev));
   }
-  let saveStatus = "Disimpan di perangkat ini";
-  if (isRealtime) saveStatus = "Disimpan di cloud";
-  if (storageStatus === "memory")
-    saveStatus =
-      "Penyimpanan tidak tersedia. Ekspor JSON untuk menyimpan salinan sesi ini.";
-  if (busy) saveStatus = "Menyimpan perubahan…";
-  function handleToggleTask(taskId: string, checked: boolean) {
-    void save(
-      toggleTaskCompletion(plan, taskId, checked, previousStatusRef.current),
+  function closeScenarioPreview() {
+    if (busy) return;
+    setPreviewTargetDate(null);
+    setModalError("");
+    setPendingRetry((prev) =>
+      prev?.source === "scenario-modal" ? null : prev,
     );
+  }
+  function handleToggleTask(taskId: string, checked: boolean) {
+    const apply = (current: PlanningData) =>
+      toggleTaskCompletion(current, taskId, checked, previousStatusRef.current);
+    void save(apply(plan), {
+      retry: { kind: "transform", source: "inline", apply },
+    });
   }
   function exportJson() {
     const url = URL.createObjectURL(
@@ -489,6 +575,19 @@ export function PlanningView({
                     Coba lagi
                   </button>
                 </>
+              ) : savePillState === "memory" ? (
+                <>
+                  <span className="planning-save-dot" aria-hidden="true" />
+                  <span>Hanya di sesi ini</span>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    className="planning-save-retry"
+                    onClick={exportJson}
+                  >
+                    Ekspor JSON
+                  </button>
+                </>
               ) : (
                 <>
                   <Check width={13} height={13} />
@@ -503,7 +602,20 @@ export function PlanningView({
             >
               Ubah alur
             </button>
-            <div ref={menuWrapRef} className="planning-menu-wrap">
+            <div
+              ref={menuWrapRef}
+              className="planning-menu-wrap"
+              onBlur={(event) => {
+                if (
+                  menuOpen &&
+                  !event.currentTarget.contains(
+                    event.relatedTarget as Node | null,
+                  )
+                ) {
+                  setMenuOpen(false);
+                }
+              }}
+            >
               <button
                 ref={menuBtnRef}
                 type="button"
@@ -568,6 +680,7 @@ export function PlanningView({
         </div>
       </header>
       <section
+        ref={pageHeaderRef}
         className="planning-page-header"
         aria-labelledby="planning-title"
       >
@@ -633,7 +746,11 @@ export function PlanningView({
                         disabled={busy}
                         aria-pressed={active}
                         onClick={() => {
-                          if (plan.targetDate === date) return;
+                          if (plan.targetDate === date) {
+                            showScenarioNotice("Skenario ini sudah aktif.");
+                            return;
+                          }
+                          setScenarioNotice("");
                           setModalError("");
                           setPreviewTargetDate(date);
                         }}
@@ -696,11 +813,7 @@ export function PlanningView({
           </div>
         </div>
       </section>
-      <nav
-        ref={tabsWrapRef}
-        className="planning-tabs-wrap"
-        aria-label="Tampilan rencana"
-      >
+      <nav className="planning-tabs-wrap" aria-label="Tampilan rencana">
         <div className="planning-tabs-inner">
           <div
             ref={tabsScrollRef}
@@ -723,7 +836,7 @@ export function PlanningView({
                   role="tab"
                   id={`planning-tab-${id}`}
                   aria-selected={tab === id}
-                  aria-controls="planning-main"
+                  aria-controls="planning-tabpanel"
                   tabIndex={tab === id ? 0 : -1}
                   className="planning-tab"
                   onClick={() => setTab(id)}
@@ -738,11 +851,15 @@ export function PlanningView({
       </nav>
       <main
         id="planning-main"
-        role="tabpanel"
-        aria-labelledby={`planning-tab-${tab}`}
         tabIndex={-1}
         className={tab === "peta" ? "planning-map-main" : "planning-main"}
       >
+        <div
+          id="planning-tabpanel"
+          role="tabpanel"
+          aria-labelledby={`planning-tab-${tab}`}
+          className={tab === "peta" ? "planning-map-tabpanel" : undefined}
+        >
         {error && (
           <p role="alert" className="planning-error">
             {error}
@@ -912,13 +1029,17 @@ export function PlanningView({
         )}
         {tab !== "peta" && (
           <footer className="planning-save-status" role="status">
-            {!busy && storageStatus !== "memory" && (
-              <Check width={14} height={14} />
-            )}
-            {saveStatus}
+            {footerSave.showCheck && <Check width={14} height={14} />}
+            {footerSave.text}
           </footer>
         )}
+        </div>
       </main>
+      {scenarioNotice && (
+        <div className="planning-toast" role="status" aria-live="polite">
+          {scenarioNotice}
+        </div>
+      )}
       <Sheet
         isOpen={isEditingTarget}
         onClose={closeTargetEditor}
@@ -1070,12 +1191,7 @@ export function PlanningView({
       </Sheet>
       <Sheet
         isOpen={previewTargetDate !== null}
-        onClose={() => {
-          if (!busy) {
-            setPreviewTargetDate(null);
-            setModalError("");
-          }
-        }}
+        onClose={closeScenarioPreview}
         title="Tinjau perubahan jadwal"
         isWide
         footer={
@@ -1090,10 +1206,7 @@ export function PlanningView({
                 <Button
                   variant="sekunder"
                   disabled={busy}
-                  onClick={() => {
-                    setPreviewTargetDate(null);
-                    setModalError("");
-                  }}
+                  onClick={closeScenarioPreview}
                 >
                   Batal
                 </Button>
@@ -1104,7 +1217,20 @@ export function PlanningView({
                     (!isLegacyPreview && previewFeasibility?.level === "err")
                   }
                   onClick={async () => {
-                    if (await save(proposal, { inModal: true })) {
+                    const targetDate = previewTargetDate;
+                    if (!targetDate) return;
+                    const apply = (current: PlanningData) =>
+                      proposeWeddingSchedule(current, targetDate);
+                    if (
+                      await save(proposal, {
+                        inModal: true,
+                        retry: {
+                          kind: "transform",
+                          source: "scenario-modal",
+                          apply,
+                        },
+                      })
+                    ) {
                       setTargetDraft(proposal.targetDate);
                       setPreviewTargetDate(null);
                     }

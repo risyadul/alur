@@ -8,20 +8,9 @@
   --planning-hover: #f1eee6;
 }
 .planning-shell-map {
-  height: 100dvh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
-}
-.planning-shell-map .planning-page-header {
-  padding-top: 14px;
-  padding-bottom: 10px;
-}
-.planning-shell-map .planning-heading h1 {
-  font-size: 24px;
-  line-height: 28px;
-}
-.planning-shell-map :is(.planning-purpose, .planning-meta) {
-  display: none;
 }
 .planning-shell :is(button, summary, select) {
   -webkit-tap-highlight-color: rgb(42 106 85 / 0.14);
@@ -136,7 +125,8 @@
   background: var(--color-line-2);
   color: var(--color-muted);
 }
-.planning-save-pill[data-state="error"] {
+.planning-save-pill[data-state="error"],
+.planning-save-pill[data-state="memory"] {
   background: var(--color-amber-soft);
   color: var(--color-amber-ink);
   box-shadow: inset 2px 0 0 var(--color-amber-rule);
@@ -556,10 +546,32 @@
   outline-offset: -2px;
 }
 .planning-map-main {
-  min-height: 200px;
+  min-height: 520px;
   flex: 1;
   display: flex;
   flex-direction: column;
+  outline: none;
+}
+.planning-map-tabpanel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.planning-toast {
+  position: fixed;
+  z-index: 40;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  background: var(--color-ink);
+  color: var(--color-paper);
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 18px;
+  box-shadow: 0 10px 30px -10px rgb(32 30 26 / 0.45);
 }
 .planning-map-main .map-viewport button {
   min-width: 44px;
