@@ -1185,7 +1185,11 @@ export function PlanningView({
                 tasks={tasks}
                 today={today}
                 milestoneId={filters.milestoneId}
+                hasFilters={hasFilters}
                 onSelectMilestone={setSelectedId}
+                onEditTask={openTaskEditor}
+                onGoToSusun={() => setTab("susun")}
+                onClearFilters={clearFilters}
               />
             ) : (
               <PlanningWeekly
