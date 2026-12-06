@@ -98,37 +98,59 @@ pointer dipertahankan hanya untuk Chrome/Android/Firefox yang tak mengekspos `Ge
 ## Planning Flow
 
 Pilih **Buat alur → Planning**. Pilihan awal adalah **Susun sendiri**: isi tanggal
-target, lalu tambahkan milestone dan tugas dengan nama serta jadwal yang kamu
-tentukan. **Persiapan pernikahan** tersedia sebagai template opsional. Target dapat
-diubah melalui **Ubah target** di ringkasan; jadwal tugas tidak otomatis bergeser.
-Alur Standard yang sudah tersimpan tetap memakai Susun dan Peta seperti sebelumnya.
+target, lalu tambahkan **milestone** dan **tugas** dengan nama serta jadwal yang
+kamu tentukan. **Persiapan pernikahan** tersedia sebagai template opsional dengan
+tanggal pernikahan yang dipilih pengguna (27 Maret 2027 dan 22 Mei 2027 tersedia
+sebagai pilihan cepat). Rencana berisi dibuka di **Ringkasan**, sedangkan rencana
+kosong dibuka di **Susun**. Target dapat diubah melalui tombol target di header;
+mengubah target saja tidak otomatis menggeser jadwal tugas. Alur Standard yang sudah
+tersimpan tetap memakai Susun dan Peta seperti sebelumnya.
 
-Planning memiliki Ringkasan, Susun, Peta, Timeline bulanan/mingguan, dan checklist
-Mingguan. Milestone boleh tumpang tindih. Tugas disimpan sekali, lalu progres dan
-semua tampilan dihitung dari data tersebut. Satu tugas dapat terkait beberapa
-milestone; progres keseluruhan menghitungnya sekali. Konfirmasi Definition of Done
-terpisah dari penyelesaian tugas. Dependensi melingkar dan referensi yang hilang
-ditolak di editor maupun backend.
+Planning memiliki lima tab permanen di semua ukuran layar: **Ringkasan**, **Susun**,
+**Mingguan**, **Timeline** (skala Bulanan dan Mingguan), dan **Peta**. Milestone
+boleh berlangsung bersamaan. Tugas disimpan sekali, lalu progres dan semua tampilan
+dihitung dari data tersebut. Satu tugas dapat terkait beberapa milestone; progres
+keseluruhan menghitungnya sekali. Pemeriksaan **Kriteria selesai** terpisah dari
+penyelesaian tugas, hanya dapat ditandai setelah semua tugas milestone selesai dan
+minimal satu kriteria tersedia, serta otomatis terbuka kembali dengan penjelasan
+bila ada tugas baru, tugas dibuka ulang, atau kriteria berubah. Ketergantungan
+melingkar (**Menunggu tugas lain**) dan referensi yang hilang ditolak di editor
+maupun backend.
 
-Checklist mengelompokkan tugas berdasarkan **minggu tenggat** (Senin–Minggu), bukan
-minggu saat tugas dicentang. Tugas terlambat tetap di minggu asal dan muncul lagi di
-bagian Terlambat. Tanggal disimpan sebagai `YYYY-MM-DD` agar tidak bergeser zona waktu.
-PIC berupa teks bebas.
+Checklist **Mingguan** mengelompokkan tugas berdasarkan **minggu tenggat**
+(Senin–Minggu) yang disusun per bulan, menampilkan minggu kosong sebagai satu baris
+tipis, panel **Terlambat** terbuka secara bawaan, tombol **Lompat ke minggu ini**,
+dan filter (Milestone, **Penanggung jawab** termasuk “Tanpa penanggung jawab”,
+Status, Prioritas) yang selalu tampil sebagai chip aktif. Tugas terlambat tetap
+tercatat di minggu asal dan muncul di panel Terlambat. Tanggal disimpan sebagai
+`YYYY-MM-DD` agar tidak bergeser zona waktu. **Penanggung jawab** berupa teks bebas.
 
-Template pernikahan menyediakan empat milestone dan 31 tugas dengan skenario
-27 Maret 2027 (20 minggu) atau 22 Mei 2027 (28 minggu). Empat minggu awal mengikuti
-requirement; tugas selanjutnya merupakan usulan dari cakupan milestone. Tanggal
-bukan janji temu atau batas administrasi yang sudah diverifikasi. Perubahan skenario
-memerlukan pratinjau dan tombol Terapkan, mempertahankan ID, status selesai, PIC,
-catatan, serta dependensi. Tugas tambahan tanpa jadwal skenario mempertahankan
-tanggalnya. Tanggal tugas template yang diedit disimpan untuk skenario aktif.
+### Glosarium istilah Planning
+
+- **Milestone**: jalur kerja dengan rentang tanggal yang boleh berjalan bersamaan.
+- **Tugas**: pekerjaan di dalam satu atau beberapa milestone.
+- **Penanggung jawab**: orang yang bertanggung jawab atas tugas (teks bebas).
+- **Prioritas**: **Utama** atau **Normal**.
+- **Status tugas**: **Belum dimulai**, **Berjalan**, **Selesai** (filter juga menyediakan **Belum selesai**).
+- **Status milestone**: **Belum dimulai**, **Berjalan**, **Menunggu pemeriksaan kriteria**, **Selesai**.
+- **Kriteria selesai**: daftar syarat penutupan milestone yang diperiksa terpisah dari centang tugas.
+- **Menunggu tugas lain**: ketergantungan tugas pada tugas lain yang belum selesai.
+
+Template pernikahan menyediakan empat milestone dan 31 tugas yang dihitung mundur
+dari tanggal pernikahan yang dipilih (atau dipadatkan mulai hari ini bila waktu
+tersisa kurang dari 28 minggu; tanggal kurang dari 2 minggu ditolak). Tanggal adalah
+usulan, bukan janji temu atau batas administrasi yang sudah diverifikasi. Perubahan
+skenario atau tanggal template memerlukan pratinjau penuh dan tombol **Terapkan jadwal**,
+mempertahankan ID, status selesai, penanggung jawab, catatan, serta ketergantungan.
+Tugas tambahan buatan pengguna mempertahankan tanggalnya.
 
 Planning mengikuti penyimpanan aplikasi yang sudah ada: Convex jika dikonfigurasi,
 atau penyimpanan lokal berversi dengan snapshot cadangan dan salinan pemulihan data
 rusak (`alurflow:data:backup` / `alurflow:data:recovery`). Ekspor JSON tersedia dari
-header Planning. Belum ada impor file JSON atau kolaborasi khusus Planning.
+menu Lainnya di header Planning. Belum ada impor file JSON atau berbagi khusus
+Planning.
 
 Jalankan `npm test` untuk tes model jadwal, progres, validasi, kompatibilitas data
-lama, pemulihan penyimpanan lokal, dan mutation Convex menggunakan backend in-memory.
-Pada mesin tanpa native SWC, jalankan `npm run dev -- --webpack` dan
-`npm run build -- --webpack`.
+lama (`schemaVersion: 1`), pemulihan penyimpanan lokal, dan mutation Convex
+menggunakan backend in-memory. Pada mesin tanpa native SWC, jalankan
+`npm run dev -- --webpack` dan `npm run build -- --webpack`.

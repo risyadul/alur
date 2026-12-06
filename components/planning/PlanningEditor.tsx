@@ -45,6 +45,8 @@ export function PlanningEditor({
   openMilestoneIds,
   onToggleMilestoneOpen,
   focusedMilestone,
+  initialAddMilestone = false,
+  onAddMilestoneHandled,
 }: {
   plan: PlanningData;
   today: string;
@@ -57,13 +59,25 @@ export function PlanningEditor({
   openMilestoneIds?: ReadonlySet<string>;
   onToggleMilestoneOpen?: (milestoneId: string, open: boolean) => void;
   focusedMilestone?: { id: string; seq: number } | null;
+  initialAddMilestone?: boolean;
+  onAddMilestoneHandled?: () => void;
 }) {
   const formId = useId();
   const [editingMilestone, setEditingMilestone] =
-    useState<PlanningMilestone | null>(null);
+    useState<PlanningMilestone | null>(() => {
+      if (!initialAddMilestone) return null;
+      const range = defaultMilestoneDateRange(plan.targetDate, today);
+      return {
+        id: createId(),
+        name: "",
+        startDate: range.startDate,
+        endDate: range.endDate,
+        definitionOfDone: [""],
+      };
+    });
   const [criteriaRows, setCriteriaRows] = useState<
     Array<{ key: string; value: string }>
-  >([]);
+  >(() => (initialAddMilestone ? [{ key: createId(), value: "" }] : []));
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState(false);
   const criteriaInputRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
@@ -106,6 +120,7 @@ export function PlanningEditor({
       pendingCriteriaFocusRef.current = null;
       setEditingMilestone(null);
       setCriteriaRows([]);
+      onAddMilestoneHandled?.();
     }
   };
   function addTask(milestone: PlanningMilestone) {
@@ -160,6 +175,7 @@ export function PlanningEditor({
       }
       setEditingMilestone(null);
       setCriteriaRows([]);
+      onAddMilestoneHandled?.();
     } else {
       setError(result.message);
     }
@@ -205,34 +221,47 @@ export function PlanningEditor({
     }
   }
 
+  const openNewMilestone = () => {
+    const range = defaultMilestoneDateRange(plan.targetDate, today);
+    openMilestone({
+      id: createId(),
+      name: "",
+      startDate: range.startDate,
+      endDate: range.endDate,
+      definitionOfDone: [""],
+    });
+  };
+
   return (
     <>
-      <div className="planning-section-heading flex-wrap">
-        <div>
-          <h2>Milestone &amp; tugas</h2>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="sekunder"
-            onClick={() => {
-              const range = defaultMilestoneDateRange(plan.targetDate, today);
-              openMilestone({
-                id: createId(),
-                name: "",
-                startDate: range.startDate,
-                endDate: range.endDate,
-                definitionOfDone: [""],
-              });
-            }}
-          >
-            <Plus width={16} height={16} /> Tambah milestone
-          </Button>
-        </div>
-      </div>
-      {!plan.milestones.length && (
-        <div className="planning-empty">
-          <h3>Apa yang ingin kamu capai?</h3>
-          <p>Tambah milestone, tentukan tanggalnya, lalu isi tugasnya.</p>
+      {!plan.milestones.length ? (
+        <section className="planning-empty planning-empty--actionable">
+          <h2>Mulai dari milestone pertama</h2>
+          <p>
+            Milestone adalah jalur kerja dengan rentang tanggal, misalnya
+            “Persiapan acara”. Beberapa milestone boleh berjalan bersamaan.
+            Setelah itu, tambahkan tugas di dalam tiap milestone.
+          </p>
+          <div className="planning-empty-actions">
+            <Button onClick={openNewMilestone}>
+              <Plus width={16} height={16} /> Tambah milestone pertama
+            </Button>
+          </div>
+        </section>
+      ) : (
+        <div className="planning-section-heading flex-wrap">
+          <div>
+            <h2>Milestone &amp; tugas</h2>
+            <p>
+              Centang untuk menandai selesai. Ketuk judul tugas untuk mengubah
+              semua detailnya.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="sekunder" onClick={openNewMilestone}>
+              <Plus width={16} height={16} /> Tambah milestone
+            </Button>
+          </div>
         </div>
       )}
       <div className="planning-editor-list">
@@ -444,7 +473,7 @@ export function PlanningEditor({
               <div>
                 <p className="t-body mb-3">
                   Hapus milestone dan tugas yang hanya terkait dengannya?
-                  Referensi dependensi ikut dilepas.
+                  Ketergantungan pada tugas tersebut ikut dilepas.
                 </p>
                 <div className="flex justify-end gap-2">
                   <Button
@@ -503,7 +532,7 @@ export function PlanningEditor({
             <fieldset className="planning-form-group" data-form-group="rentang">
               <legend>
                 Rentang{" "}
-                <small>Boleh tumpang tindih dengan milestone lain.</small>
+                <small>Boleh berlangsung bersamaan dengan milestone lain.</small>
               </legend>
               <div className="planning-form-two">
                 <PlanningDateField

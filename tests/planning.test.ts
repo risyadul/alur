@@ -4,18 +4,29 @@ import {
   addDays,
   applyTargetDateChange,
   blockedBy,
+  buildActiveFilterChips,
   buildDependencyGroups,
   buildTaskChips,
+  buildTimelineMilestoneGroups,
   canApproveMilestone,
+  computeRoadmapAxis,
+  computeTimelineAxis,
+  computeTimelineLegend,
+  computeTimelineScrollTarget,
   defaultMilestoneDateRange,
   defaultPlanningTab,
   dependencyCycleReason,
+  describeEmptyWeekRow,
+  EMPTY_TASK_FILTERS,
   EXISTING_DRAFT_CYCLE_WARNING,
   extractAssigneeNames,
+  filterPlanningTasks,
+  findJumpTargetWeek,
   formatDate,
   formatDateRange,
   formatShortDate,
   formatTaskDue,
+  groupWeeksByMonth,
   hasExistingDraftCycle,
   isCalendarDate,
   isPlanningData,
@@ -32,6 +43,7 @@ import {
   normalizeTaskForSave,
   parseMilestoneLink,
   partitionTaskDependencies,
+  planningAttention,
   planningCounts,
   planningStages,
   preparePlanningSave,
@@ -43,10 +55,12 @@ import {
   resolveDeleteFailureMessage,
   resolveRetryPlan,
   resolveSavePillState,
+  sanitizeTaskFilters,
   SAVE_BUSY_MESSAGE,
   SAVE_CONNECTION_ERROR_MESSAGE,
   DELETE_CONNECTION_ERROR_MESSAGE,
   saveFooterStatus,
+  selectThisWeekAndOverdue,
   setTaskStatus,
   subscribeTodayDate,
   targetCountdown,
@@ -54,8 +68,10 @@ import {
   TASK_STATUS_LABELS,
   taskLateDays,
   toggleTaskCompletion,
+  UNASSIGNED_FILTER,
   validatePlanning,
   weeklyPlan,
+  type PlanningTaskFilters,
   type TaskStatus,
 } from "../lib/planning";
 import {
@@ -1727,6 +1743,464 @@ describe("planning header and navigation helpers", () => {
           message: SAVE_CONNECTION_ERROR_MESSAGE,
         }),
       ).toBe(DELETE_CONNECTION_ERROR_MESSAGE);
+    });
+  });
+
+  describe("Ringkasan, Mingguan, Timeline, and filter view-model helpers", () => {
+    it("selects this-week tasks (Mon-Sun) and overdue tasks timezone-safely", () => {
+      const plan = createWeddingPlanning("may");
+      // Mark one week-1 task done, leave others open; add a mid-week task due Thu 2026-12-03
+      plan.tasks = plan.tasks.map((t) =>
+        t.id === "shared-1"
+          ? { ...t, status: "done" as const }
+          : t.id === "shared-13"
+            ? { ...t, status: "done" as const }
+            : t.id === "shared-14"
+              ? { ...t, dueDate: "2026-12-03" }
+              : t,
+      );
+
+      // Sunday 2026-12-06 -> week is 2026-11-30..2026-12-06 (week 4 of 28)
+      const sunday = selectThisWeekAndOverdue(plan, "2026-12-06");
+      expect(sunday.weekStart).toBe("2026-11-30");
+      expect(sunday.weekEnd).toBe("2026-12-06");
+      expect(sunday.weekNumber).toBe(4);
+      expect(sunday.totalWeeks).toBe(28);
+      // 4 tasks in week 4 (shared-14 due Dec 3, then Dec 6 preserving plan order)
+      expect(sunday.tasks.map((t) => t.id)).toEqual([
+        "shared-14",
+        "shared-13",
+        "shared-15",
+        "shared-16",
+      ]);
+      expect(sunday.doneCount).toBe(1);
+      // Overdue excludes done shared-1 & shared-13 and excludes due-today shared-15/16,
+      // includes shared-2..12 (11 tasks) + shared-14 (due Dec 3, earlier this week) = 12
+      expect(sunday.overdue.some((t) => t.id === "shared-1")).toBe(false);
+      expect(sunday.overdue.some((t) => t.id === "shared-13")).toBe(false);
+      expect(sunday.overdue.some((t) => t.id === "shared-15")).toBe(false);
+      expect(sunday.overdue.some((t) => t.id === "shared-14")).toBe(true);
+      expect(sunday.overdue).toHaveLength(12);
+
+      // Monday 2026-11-30 -> same Mon-Sun week boundaries
+      const monday = selectThisWeekAndOverdue(plan, "2026-11-30");
+      expect(monday.weekStart).toBe("2026-11-30");
+      expect(monday.weekEnd).toBe("2026-12-06");
+      expect(monday.weekNumber).toBe(4);
+
+      // Year boundary: Thursday 2026-12-31 -> Mon 2026-12-28..Sun 2027-01-03
+      const yearEdge = selectThisWeekAndOverdue(plan, "2026-12-31");
+      expect(yearEdge.weekStart).toBe("2026-12-28");
+      expect(yearEdge.weekEnd).toBe("2027-01-03");
+      expect(yearEdge.weekNumber).toBe(8);
+      expect(yearEdge.tasks).toHaveLength(0);
+      expect(yearEdge.upcoming.length).toBeGreaterThan(0);
+      expect(yearEdge.upcoming.length).toBeLessThanOrEqual(4);
+      expect(yearEdge.upcoming.every((t) => t.dueDate > "2027-01-03")).toBe(
+        true,
+      );
+    });
+
+    it("computes Perlu perhatian lists: waiting, unassigned, and milestones awaiting criteria review", () => {
+      const plan = createWeddingPlanning("may");
+      // Assign everyone except shared-6 (missing) and shared-10 (whitespace);
+      // complete all M3 tasks without approving M3; approve M1 after completing all M1 tasks
+      plan.milestones = plan.milestones.map((m) =>
+        m.id === "M1" ? { ...m, manuallyApproved: true } : m,
+      );
+      plan.tasks = plan.tasks.map((t) => {
+        const assignee =
+          t.id === "shared-6"
+            ? undefined
+            : t.id === "shared-10"
+              ? "   "
+              : "Nadia";
+        if (t.milestoneIds.includes("M1") || t.milestoneIds.includes("M3")) {
+          return { ...t, status: "done" as const, assignee };
+        }
+        return { ...t, assignee };
+      });
+
+      const attn = planningAttention(plan);
+      // M1 & M3 tasks are done, so followup-1 (M1) and followup-10 (M3) are not waiting;
+      // remaining open blocked tasks: followup-4 (depends on followup-2), followup-14, followup-15
+      expect(attn.waiting.map((w) => w.task.id)).toEqual([
+        "followup-4",
+        "followup-14",
+        "followup-15",
+      ]);
+      expect(attn.waiting[0].blockers.map((b) => b.id)).toEqual(["followup-2"]);
+
+      // Both shared-6 and shared-10 belong to M1 which is done, so unassigned open tasks should be 0
+      expect(attn.unassigned).toHaveLength(0);
+
+      // Make one open M2 task unassigned
+      const withOpenUnassigned = {
+        ...plan,
+        tasks: plan.tasks.map((t) =>
+          t.id === "shared-4"
+            ? { ...t, assignee: undefined }
+            : t.id === "shared-8"
+              ? { ...t, assignee: "  " }
+              : t,
+        ),
+      };
+      expect(
+        planningAttention(withOpenUnassigned).unassigned.map((t) => t.id),
+      ).toEqual(["shared-4", "shared-8"]);
+
+      // M3 has all tasks done and manuallyApproved false -> awaiting criteria review; M1 is approved -> not in review
+      expect(attn.reviewMilestones.map((r) => r.milestone.id)).toEqual(["M3"]);
+      expect(attn.reviewMilestones[0].index).toBe(2);
+    });
+
+    it("computes shared Roadmap month axis with timezone-safe today and target lines", () => {
+      const plan = createWeddingPlanning("may");
+      const axis = computeRoadmapAxis(plan, "2026-12-06");
+      expect(axis.startDate).toBe("2026-11-01");
+      expect(axis.endExclusive).toBe("2027-06-01");
+      expect(axis.months.map((m) => m.key)).toEqual([
+        "2026-11",
+        "2026-12",
+        "2027-01",
+        "2027-02",
+        "2027-03",
+        "2027-04",
+        "2027-05",
+      ]);
+      expect(axis.todayInRange).toBe(true);
+      expect(axis.todayPercent).toBeGreaterThan(15);
+      expect(axis.todayPercent).toBeLessThan(20);
+      expect(axis.targetPercent).toBeGreaterThan(90);
+      expect(axis.targetPercent).toBeLessThan(100);
+
+      // Out-of-range today is flagged without NaN or >100% overflow
+      const beforePlan = computeRoadmapAxis(plan, "2026-01-15");
+      expect(beforePlan.todayInRange).toBe(false);
+      const afterPlan = computeRoadmapAxis(plan, "2028-01-15");
+      expect(afterPlan.todayInRange).toBe(false);
+    });
+
+    it("groups Mingguan weeks by month keeping empty weeks intact and resolves jump-to-current-week", () => {
+      const plan = createWeddingPlanning("may");
+      const weeks = weeklyPlan(plan);
+      const groups = groupWeeksByMonth(weeks);
+      expect(groups.length).toBeGreaterThanOrEqual(7);
+      expect(groups[0].monthKey).toBe("2026-11");
+      expect(groups[0].label).toBe("November 2026");
+
+      // Total weeks across all month groups equals weeklyPlan length (empty weeks never dropped)
+      const flattened = groups.flatMap((g) => g.weeks);
+      expect(flattened).toHaveLength(weeks.length);
+      const emptyWeeks = flattened.filter((w) => w.tasks.length === 0);
+      expect(emptyWeeks.length).toBeGreaterThan(0);
+
+      // Jump target resolves exact week inside range and clamps before/after
+      const exact = findJumpTargetWeek(weeks, "2026-12-06");
+      expect(exact?.exact).toBe(true);
+      expect(exact?.week.number).toBe(4);
+
+      const before = findJumpTargetWeek(weeks, "2026-01-01");
+      expect(before?.exact).toBe(false);
+      expect(before?.reason).toBe("before");
+      expect(before?.week.number).toBe(1);
+
+      const after = findJumpTargetWeek(weeks, "2028-01-01");
+      expect(after?.exact).toBe(false);
+      expect(after?.reason).toBe("after");
+      expect(after?.week.number).toBe(weeks.length);
+
+      expect(findJumpTargetWeek([], "2026-12-06")).toBeNull();
+    });
+
+    it("filters tasks by milestone, Penanggung jawab (including Tanpa), priority, and status, and builds active chips", () => {
+      const plan = createWeddingPlanning("may");
+      plan.tasks = plan.tasks.map((t) => {
+        if (t.id === "shared-1")
+          return { ...t, assignee: "Nadia", status: "done" as const };
+        if (t.id === "shared-2")
+          return { ...t, assignee: "Nadia", status: "in_progress" as const };
+        if (t.id === "shared-3") return { ...t, assignee: "   " };
+        if (t.id === "shared-4") return { ...t, assignee: "Fikri" };
+        return { ...t, assignee: "Fikri" };
+      });
+
+      // Unassigned filter ("tanpa") catches undefined and whitespace-only assignees
+      const unassigned = filterPlanningTasks(plan, {
+        ...EMPTY_TASK_FILTERS,
+        assignee: UNASSIGNED_FILTER,
+      });
+      expect(unassigned.map((t) => t.id)).toEqual(["shared-3"]);
+
+      // Assignee + status="open" excludes done tasks
+      const nadiaOpen = filterPlanningTasks(plan, {
+        ...EMPTY_TASK_FILTERS,
+        assignee: "Nadia",
+        status: "open",
+      });
+      expect(nadiaOpen.map((t) => t.id)).toEqual(["shared-2"]);
+
+      // Combined milestone + priority + status
+      const m4PrimaryTodo = filterPlanningTasks(plan, {
+        milestoneId: "M4",
+        assignee: "",
+        priority: "P0",
+        status: "todo",
+      });
+      expect(m4PrimaryTodo).toHaveLength(5);
+
+      // Active chips match Indonesian glossary
+      const filters: PlanningTaskFilters = {
+        milestoneId: "M1",
+        assignee: UNASSIGNED_FILTER,
+        priority: "P0",
+        status: "open",
+      };
+      const chips = buildActiveFilterChips(plan, filters);
+      expect(chips).toEqual([
+        {
+          key: "milestoneId",
+          label: "Milestone",
+          valueLabel: "01 Persiapan awal",
+        },
+        {
+          key: "assignee",
+          label: "Penanggung jawab",
+          valueLabel: "Tanpa penanggung jawab",
+        },
+        { key: "status", label: "Status", valueLabel: "Belum selesai" },
+        { key: "priority", label: "Prioritas", valueLabel: "Utama" },
+      ]);
+      expect(buildActiveFilterChips(plan, EMPTY_TASK_FILTERS)).toEqual([]);
+    });
+
+    it("computes Timeline axis (Bulanan/Mingguan), today/target positions, scroll target, and screen-only legend", () => {
+      const plan = createWeddingPlanning("may");
+      const monthly = computeTimelineAxis(plan, "month", "2026-12-06");
+      const weekly = computeTimelineAxis(plan, "week", "2026-12-06");
+
+      expect(monthly.from).toBe("2026-11-01");
+      expect(monthly.toExclusive).toBe("2027-06-01");
+      expect(weekly.laneWidth).toBeGreaterThan(monthly.laneWidth);
+      expect(monthly.todayInRange).toBe(true);
+      expect(monthly.targetInRange).toBe(true);
+      expect(monthly.todayX).toBeGreaterThan(0);
+      expect(monthly.targetX).toBeGreaterThan(monthly.todayX);
+      expect(monthly.targetX).toBeLessThanOrEqual(monthly.laneWidth);
+
+      // Last month starts well before laneWidth so its label has full month column room
+      const lastMonth = monthly.months.at(-1)!;
+      expect(lastMonth.label).toBe("Mei");
+      expect(monthly.laneWidth - lastMonth.x).toBeGreaterThanOrEqual(100);
+
+      // Weekly scale includes Monday ticks inside [from, toExclusive)
+      expect(weekly.weekTicks.length).toBeGreaterThanOrEqual(28);
+      expect(weekly.weekTicks[0].x).toBeGreaterThanOrEqual(0);
+
+      // Mobile scroll target keeps today ~25% from visible lane left edge, clamped to valid range
+      const scrollLeft = computeTimelineScrollTarget({
+        todayX: 250,
+        viewportWidth: 358,
+        labelWidth: 136,
+        totalWidth: 136 + monthly.laneWidth,
+      });
+      expect(scrollLeft).toBeGreaterThan(0);
+      expect(scrollLeft).toBeLessThanOrEqual(136 + monthly.laneWidth - 358);
+
+      // Legend shows ONLY encodings actually on screen
+      const milestonesOnly = computeTimelineLegend({
+        hasMilestones: true,
+        showTasks: false,
+        visibleTasks: plan.tasks,
+        plan,
+        today: "2026-12-06",
+        todayInRange: true,
+        targetInRange: true,
+      });
+      expect(milestonesOnly.map((i) => i.key)).toEqual([
+        "milestone",
+        "today",
+        "target",
+      ]);
+
+      // With tasks shown, includes only task states actually present among visibleTasks
+      const onlyDoneTask = [{ ...plan.tasks[0], status: "done" as const }];
+      const doneOnlyLegend = computeTimelineLegend({
+        hasMilestones: true,
+        showTasks: true,
+        visibleTasks: onlyDoneTask,
+        plan: { ...plan, tasks: onlyDoneTask },
+        today: "2026-12-06",
+        todayInRange: false,
+        targetInRange: true,
+      });
+      expect(doneOnlyLegend.map((i) => i.key)).toEqual([
+        "milestone",
+        "task-done",
+        "target",
+      ]);
+
+      // With mixed late, waiting, in-progress, todo, and done tasks
+      const mixedTasks = [
+        { ...plan.tasks[0], status: "done" as const }, // done
+        { ...plan.tasks[1], status: "todo" as const, dueDate: "2026-11-15" }, // late
+        {
+          ...plan.tasks[16],
+          status: "todo" as const,
+          dueDate: "2027-02-10",
+          dependencies: [plan.tasks[1].id],
+        }, // waiting (non-late, blocked)
+        {
+          ...plan.tasks[17],
+          status: "in_progress" as const,
+          dueDate: "2027-02-15",
+          dependencies: [],
+        }, // in_progress
+        {
+          ...plan.tasks[18],
+          status: "todo" as const,
+          dueDate: "2027-02-20",
+          dependencies: [],
+        }, // todo
+      ];
+      const mixedLegend = computeTimelineLegend({
+        hasMilestones: true,
+        showTasks: true,
+        visibleTasks: mixedTasks,
+        plan: { ...plan, tasks: mixedTasks },
+        today: "2026-12-06",
+        todayInRange: true,
+        targetInRange: true,
+      });
+      expect(mixedLegend.map((i) => i.key)).toEqual([
+        "milestone",
+        "task-todo",
+        "task-in-progress",
+        "task-done",
+        "task-late",
+        "task-waiting",
+        "today",
+        "target",
+      ]);
+    });
+
+    it("distinguishes truly empty weeks from filter-hidden weeks (M1), keeps empty/filtered milestones on Timeline (M2), and drops deleted milestone filters (L1)", () => {
+      // M1: truly empty week vs filtered-out week with hidden count
+      expect(describeEmptyWeekRow(0, false)).toEqual({
+        kind: "empty",
+        hiddenCount: 0,
+        suffix: "tidak ada tugas",
+      });
+      expect(describeEmptyWeekRow(0, true)).toEqual({
+        kind: "empty",
+        hiddenCount: 0,
+        suffix: "tidak ada tugas",
+      });
+      expect(describeEmptyWeekRow(3, true)).toEqual({
+        kind: "filtered-out",
+        hiddenCount: 3,
+        suffix: "tidak ada tugas yang cocok (3 tersembunyi oleh filter)",
+      });
+
+      // M2: Timeline keeps milestones with 0 tasks AND keeps filtered-out milestones with hidden count
+      const basePlan = createWeddingPlanning("may");
+      const planWithEmptyMs = {
+        ...basePlan,
+        milestones: [
+          ...basePlan.milestones,
+          {
+            id: "M5",
+            name: "Bulan madu",
+            startDate: "2027-05-01",
+            endDate: "2027-05-22",
+            definitionOfDone: ["Tiket terpesan"],
+          },
+        ],
+      };
+
+      // Filtering to empty milestone M5 still keeps M5 visible (not hidden or marked allFilteredOut)
+      const onlyEmptyMs = buildTimelineMilestoneGroups(planWithEmptyMs, [], {
+        milestoneId: "M5",
+        showTasks: true,
+        hasFilters: true,
+      });
+      expect(onlyEmptyMs).toHaveLength(1);
+      expect(onlyEmptyMs[0].milestone.id).toBe("M5");
+      expect(onlyEmptyMs[0].totalTasks).toBe(0);
+      expect(onlyEmptyMs[0].allFilteredOut).toBe(false);
+      expect(onlyEmptyMs[0].hiddenTasksCount).toBe(0);
+
+      // Filtering tasks by status="done" when only 1 task in M1 is done keeps ALL 5 milestones visible
+      const doneTasks = [
+        { ...planWithEmptyMs.tasks[1], status: "done" as const }, // belongs to M1
+      ];
+      const allUnderFilter = buildTimelineMilestoneGroups(
+        planWithEmptyMs,
+        doneTasks,
+        { milestoneId: "", showTasks: true, hasFilters: true },
+      );
+      expect(allUnderFilter.map((g) => g.milestone.id)).toEqual([
+        "M1",
+        "M2",
+        "M3",
+        "M4",
+        "M5",
+      ]);
+      // M1 has 1 matching task and 9 hidden
+      expect(allUnderFilter[0].visibleTasks).toHaveLength(1);
+      expect(allUnderFilter[0].hiddenTasksCount).toBe(9);
+      expect(allUnderFilter[0].allFilteredOut).toBe(false);
+      // M2 has 0 matching tasks out of 11 -> stays visible with allFilteredOut=true and hiddenTasksCount=11
+      expect(allUnderFilter[1].visibleTasks).toHaveLength(0);
+      expect(allUnderFilter[1].hiddenTasksCount).toBe(11);
+      expect(allUnderFilter[1].allFilteredOut).toBe(true);
+      // M5 has 0 total tasks -> stays visible, NOT dimmed as filtered-out
+      expect(allUnderFilter[4].allFilteredOut).toBe(false);
+
+      // L1: sanitizeTaskFilters & buildActiveFilterChips drop deleted milestoneId (no raw ID chip)
+      const staleFilters: PlanningTaskFilters = {
+        milestoneId: "deleted-ms-999",
+        assignee: "",
+        priority: "P0",
+        status: "",
+      };
+      const sanitized = sanitizeTaskFilters(basePlan, staleFilters);
+      expect(sanitized.milestoneId).toBe("");
+      expect(sanitized.priority).toBe("P0");
+      expect(buildActiveFilterChips(basePlan, staleFilters)).toEqual([
+        { key: "priority", label: "Prioritas", valueLabel: "Utama" },
+      ]);
+      // Filtering with sanitized filters does NOT wipe out all tasks
+      expect(filterPlanningTasks(basePlan, sanitized).length).toBeGreaterThan(0);
+
+      // P1: sanitizing against the live plan preserves a filter on a milestone added
+      // concurrently (absent from an older saved snapshot), while still dropping truly deleted ids
+      const livePlanWithConcurrentMs = {
+        ...basePlan,
+        milestones: [
+          ...basePlan.milestones,
+          {
+            id: "M-live-concurrent",
+            name: "Milestone kolaborator",
+            startDate: "2027-04-01",
+            endDate: "2027-05-01",
+            definitionOfDone: ["Disetujui"],
+          },
+        ],
+      };
+      const concurrentFilter: PlanningTaskFilters = {
+        milestoneId: "M-live-concurrent",
+        assignee: "",
+        priority: "",
+        status: "",
+      };
+      expect(
+        sanitizeTaskFilters(livePlanWithConcurrentMs, concurrentFilter)
+          .milestoneId,
+      ).toBe("M-live-concurrent");
+      expect(
+        sanitizeTaskFilters(basePlan, concurrentFilter).milestoneId,
+      ).toBe("");
     });
   });
 });

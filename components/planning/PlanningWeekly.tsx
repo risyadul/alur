@@ -1,11 +1,18 @@
+import { useState } from "react";
 import {
+  addDays,
+  compareTasksByDue,
+  describeEmptyWeekRow,
+  findJumpTargetWeek,
+  groupWeeksByMonth,
   isTaskLate,
   progress,
   weeklyPlan,
   type PlanningData,
   type PlanningTask,
 } from "@/lib/planning";
-import { ChevronDown, Check } from "@/components/ui/icons";
+import { Button } from "@/components/ui/Button";
+import { Calendar, ChevronDown } from "@/components/ui/icons";
 import { formatDateRange } from "./PlanningFields";
 import { TaskList, type TaskEditOptions } from "./TaskRow";
 
@@ -16,6 +23,8 @@ type WeeklyProps = {
   busy: boolean;
   onToggleTask: (taskId: string, checked: boolean) => void;
   onEditTask: (task: PlanningTask, options?: TaskEditOptions) => void;
+  onGoToSusun: () => void;
+  onClearFilters?: () => void;
   hasFilters?: boolean;
 };
 
@@ -26,37 +35,98 @@ export function PlanningWeekly({
   busy,
   onToggleTask,
   onEditTask,
+  onGoToSusun,
+  onClearFilters,
   hasFilters = false,
 }: WeeklyProps) {
+  const [jumpNotice, setJumpNotice] = useState("");
+
+  if (plan.tasks.length === 0) {
+    return (
+      <section className="planning-empty planning-empty--actionable">
+        <h2>Belum ada tugas untuk dijadwalkan</h2>
+        <p>
+          Checklist mingguan mengelompokkan tugas menurut minggu tenggatnya,
+          Senin sampai Minggu. Tambahkan tugas di Susun agar jadwal mingguannya
+          muncul di sini.
+        </p>
+        <div className="planning-empty-actions">
+          <Button onClick={onGoToSusun}>Buka Susun</Button>
+        </div>
+      </section>
+    );
+  }
+
   const overdue = tasks
     .filter((t) => isTaskLate(t, today))
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    .sort(compareTasksByDue);
   const visibleIds = new Set(tasks.map((t) => t.id));
   const weeks = weeklyPlan(plan);
+  const monthGroups = groupWeeksByMonth(weeks);
+
+  function handleJumpToCurrentWeek() {
+    const target = findJumpTargetWeek(weeks, today);
+    if (!target) return;
+    const el = document.getElementById(`planning-week-${target.week.number}`);
+    if (!el) return;
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({
+      behavior: prefersReduced ? "auto" : "smooth",
+      block: "start",
+    });
+    const heading = el.querySelector<HTMLElement>("h4");
+    heading?.focus({ preventScroll: true });
+    const nextMessage = !target.exact
+      ? target.reason === "before"
+        ? `Hari ini sebelum jadwal rencana. Menampilkan Minggu ${target.week.number}.`
+        : `Hari ini melewati jadwal rencana. Menampilkan Minggu ${target.week.number}.`
+      : `Berpindah ke Minggu ${target.week.number} (Minggu ini).`;
+    setJumpNotice("");
+    window.requestAnimationFrame(() => setJumpNotice(nextMessage));
+  }
 
   return (
-    <section>
-      <div className="planning-section-heading">
+    <section aria-labelledby="weekly-heading">
+      <div className="planning-section-heading flex-wrap">
         <div>
-          <h2>Rencana mingguan</h2>
+          <h2 id="weekly-heading">Checklist mingguan</h2>
           <p>
-            Centang tugas sesuai minggu tenggatnya. Progres diperbarui di semua
-            tampilan.
+            Tugas dikelompokkan menurut minggu tenggat, Senin sampai Minggu.
           </p>
         </div>
+        {weeks.length > 0 && tasks.length > 0 && (
+          <Button variant="sekunder" onClick={handleJumpToCurrentWeek}>
+            <Calendar width={16} height={16} /> Lompat ke minggu ini
+          </Button>
+        )}
       </div>
+
+      <p className="sr-only" role="status" aria-live="polite">
+        {jumpNotice}
+      </p>
+
       {overdue.length > 0 && (
-        <section
+        <details
           className="planning-overdue"
           data-attention="late"
-          aria-labelledby="planning-overdue-heading"
+          data-weekly-overdue
+          open
         >
-          <div className="planning-overdue-head">
-            <h3 id="planning-overdue-heading">
-              Terlambat · {overdue.length} tugas
-            </h3>
-            <p>Tugas ini juga tetap tercatat di minggu asal.</p>
-          </div>
+          <summary className="planning-overdue-head">
+            <div className="planning-overdue-title-wrap">
+              <h3 id="planning-overdue-heading">
+                Terlambat ({overdue.length})
+              </h3>
+              <p>Tugas ini juga tetap tercatat di minggu asal.</p>
+            </div>
+            <ChevronDown
+              width={18}
+              height={18}
+              className="planning-overdue-chevron"
+            />
+          </summary>
           <TaskList
             tasks={overdue}
             plan={plan}
@@ -66,77 +136,127 @@ export function PlanningWeekly({
             onEdit={onEditTask}
             showMilestones
           />
-        </section>
+        </details>
       )}
-      {weeks.length === 0 ? (
-        <div className="planning-empty">
-          <h3>Belum ada tugas untuk dijadwalkan</h3>
+
+      {hasFilters && tasks.length === 0 ? (
+        <div className="planning-empty planning-empty--actionable" role="status">
+          <h3>Tidak ada tugas yang cocok</h3>
           <p>
-            Tambahkan milestone dan tugas di Susun agar jadwal mingguan muncul di
-            sini.
+            Ubah atau kosongkan filter di atas untuk melihat jadwal mingguan
+            lainnya.
           </p>
+          {onClearFilters && (
+            <div className="planning-empty-actions">
+              <Button variant="sekunder" onClick={onClearFilters}>
+                Kosongkan filter
+              </Button>
+            </div>
+          )}
         </div>
       ) : (
-        <div className="planning-week-list">
-          {weeks
-            .filter(
-              (week) =>
-                !hasFilters ||
-                week.tasks.some((task) => visibleIds.has(task.id)),
-            )
-            .map((week) => {
-              const filtered = week.tasks
-                .filter((t) => visibleIds.has(t.id))
-                .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-              const p = progress(filtered);
-              const current = week.startDate <= today && week.endDate >= today;
-              return (
-                <details
-                  key={week.startDate}
-                  className="planning-week"
-                  open={current || undefined}
-                >
-                  <summary>
-                    <span className="planning-week-number" aria-hidden="true">
-                      {String(week.number).padStart(2, "0")}
-                    </span>
-                    <div className="planning-week-date">
-                      <span>
+        <div className="planning-month-groups">
+          {monthGroups.map((group) => (
+            <section
+              key={group.monthKey}
+              className="planning-month-group"
+              data-month-group={group.monthKey}
+              aria-labelledby={`planning-month-h-${group.monthKey}`}
+            >
+              <h3
+                id={`planning-month-h-${group.monthKey}`}
+                className="planning-month-label"
+              >
+                {group.label}
+              </h3>
+              {group.weeks.map((week) => {
+                const filtered = week.tasks
+                  .filter((t) => visibleIds.has(t.id))
+                  .sort(compareTasksByDue);
+                const p = progress(filtered);
+                const isCurrent =
+                  week.startDate <= today &&
+                  addDays(week.startDate, 6) >= today;
+
+                if (filtered.length === 0) {
+                  const emptyInfo = describeEmptyWeekRow(
+                    week.tasks.length,
+                    hasFilters,
+                  );
+                  const isFilteredOut = emptyInfo.kind === "filtered-out";
+                  return (
+                    <section
+                      key={week.startDate}
+                      id={`planning-week-${week.number}`}
+                      className={`planning-week-row is-empty${isFilteredOut ? " is-filtered-out" : ""}${isCurrent ? " is-now" : ""}`}
+                      data-week-number={week.number}
+                      data-week-empty={isFilteredOut ? undefined : "true"}
+                      data-week-filtered-out={
+                        isFilteredOut ? "true" : undefined
+                      }
+                      data-week-hidden-count={
+                        isFilteredOut ? emptyInfo.hiddenCount : undefined
+                      }
+                      data-week-current={isCurrent ? "true" : undefined}
+                    >
+                      <div className="planning-week-head">
+                        <h4 tabIndex={-1}>
+                          Minggu {week.number} ·{" "}
+                          {formatDateRange(week.startDate, week.endDate)} ·{" "}
+                          {emptyInfo.suffix}
+                          {isCurrent && (
+                            <span className="planning-now-tag">Minggu ini</span>
+                          )}
+                        </h4>
+                      </div>
+                    </section>
+                  );
+                }
+
+                const hiddenInWeek = hasFilters
+                  ? Math.max(0, week.tasks.length - filtered.length)
+                  : 0;
+                return (
+                  <section
+                    key={week.startDate}
+                    id={`planning-week-${week.number}`}
+                    className={`planning-week-row${isCurrent ? " is-now" : ""}`}
+                    data-week-number={week.number}
+                    data-week-current={isCurrent ? "true" : undefined}
+                    aria-labelledby={`planning-week-h-${week.number}`}
+                  >
+                    <div className="planning-week-head">
+                      <h4 id={`planning-week-h-${week.number}`} tabIndex={-1}>
                         Minggu {week.number}
-                        {current && " · Minggu ini"}
+                        <small>
+                          {formatDateRange(week.startDate, week.endDate)}
+                        </small>
+                        {isCurrent && (
+                          <span className="planning-now-tag">Minggu ini</span>
+                        )}
+                      </h4>
+                      <span className="planning-week-cnt">
+                        {p.done}/{p.total} selesai
+                        {hiddenInWeek > 0 && ` · ${hiddenInWeek} tersembunyi`}
                       </span>
-                      <h3>{formatDateRange(week.startDate, week.endDate)}</h3>
                     </div>
-                    <span className="planning-week-count">
-                      {p.done}/{p.total}
-                      <span className="hidden sm:inline"> selesai</span>
-                    </span>
-                    {p.total > 0 && p.done === p.total ? (
-                      <Check width={18} height={18} className="text-green" />
-                    ) : (
-                      <ChevronDown
-                        width={18}
-                        height={18}
-                        className="shrink-0 text-muted"
+                    <div className="planning-surface-card planning-week-tasks-card">
+                      <TaskList
+                        tasks={filtered}
+                        plan={plan}
+                        today={today}
+                        busy={busy}
+                        onToggle={onToggleTask}
+                        onEdit={onEditTask}
+                        showMilestones
+                        inOriginalWeek
                       />
-                    )}
-                  </summary>
-                  <div className="planning-week-body">
-                    <TaskList
-                      tasks={filtered}
-                      plan={plan}
-                      today={today}
-                      busy={busy}
-                      onToggle={onToggleTask}
-                      onEdit={onEditTask}
-                      showMilestones
-                      inOriginalWeek
-                      emptyMessage="Tidak ada tugas untuk minggu ini."
-                    />
-                  </div>
-                </details>
-              );
-            })}
+                    </div>
+                  </section>
+                );
+              })}
+            </section>
+          ))}
         </div>
       )}
     </section>

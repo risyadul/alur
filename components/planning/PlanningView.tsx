@@ -12,10 +12,15 @@ import {
   addDays,
   applyTargetDateChange,
   blockedBy,
+  buildActiveFilterChips,
   canApproveMilestone,
   defaultPlanningTab,
+  EMPTY_TASK_FILTERS,
+  extractAssigneeNames,
+  filterPlanningTasks,
   formatDate,
   formatShortDate,
+  hasActiveTaskFilters,
   isCalendarDate,
   parseMilestoneLink,
   planningCounts,
@@ -23,17 +28,24 @@ import {
   preparePlanningSave,
   resolveRetryPlan,
   resolveSavePillState,
+  sanitizeTaskFilters,
   SAVE_CONNECTION_ERROR_MESSAGE,
   saveFooterStatus,
   subscribeTodayDate,
   targetCountdown,
+  TASK_FILTER_STATUS_LABELS,
+  TASK_PRIORITY_LABELS,
   todayDate,
   toggleTaskCompletion,
+  UNASSIGNED_FILTER,
   type PendingSaveRetry,
   type PlanningData,
   type PlanningTab,
   type PlanningTask,
+  type PlanningTaskFilters,
+  type Priority,
   type SavePlanningResult,
+  type StatusFilterValue,
   type TaskStatus,
 } from "@/lib/planning";
 import {
@@ -55,7 +67,7 @@ import {
   ArrowLeft,
   Calendar,
   Check,
-  ChevronDown,
+  Close,
   Download,
   MoreHorizontal,
   Pencil,
@@ -179,7 +191,11 @@ export function PlanningView({
     }, 3000);
   }
 
-  function setTab(next: PlanningTab, { focusTab = false } = {}) {
+  function setTab(
+    next: PlanningTab,
+    { focusTab = false, addMilestone = false } = {},
+  ) {
+    setInitialAddMilestone(addMilestone);
     setActiveTab(next);
     setMenuOpen(false);
     setScenarioNotice("");
@@ -260,6 +276,15 @@ export function PlanningView({
     const linked = readInitialMilestoneLink(plan);
     return linked ? { id: linked, seq: 1 } : null;
   });
+  const [initialAddMilestone, setInitialAddMilestone] = useState(false);
+
+  const handleAddMilestoneDone = useCallback(() => {
+    setInitialAddMilestone(false);
+  }, []);
+
+  function startAddingMilestone() {
+    setTab("susun", { addMilestone: true });
+  }
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -313,6 +338,7 @@ export function PlanningView({
   }, [updateTabFade]);
 
   function openMilestoneInEditor(milestoneId: string) {
+    setInitialAddMilestone(false);
     setSelectedId(null);
     setOpenMilestoneIds((prev) => {
       const next = new Set(prev);
@@ -332,9 +358,18 @@ export function PlanningView({
       );
     }
   }
-  const [milestoneFilter, setMilestoneFilter] = useState("");
-  const [priorityFilter, setPriorityFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
+  const [filters, setFilters] =
+    useState<PlanningTaskFilters>(EMPTY_TASK_FILTERS);
+  const milestoneIdsKey = plan.milestones.map((m) => m.id).join("\0");
+  const [prevMilestoneIdsKey, setPrevMilestoneIdsKey] =
+    useState(milestoneIdsKey);
+  if (milestoneIdsKey !== prevMilestoneIdsKey) {
+    setPrevMilestoneIdsKey(milestoneIdsKey);
+    const sanitized = sanitizeTaskFilters(plan, filters);
+    if (sanitized.milestoneId !== filters.milestoneId) {
+      setFilters(sanitized);
+    }
+  }
   const [previewTargetDate, setPreviewTargetDate] = useState<string | null>(
     null,
   );
@@ -366,12 +401,23 @@ export function PlanningView({
     storageStatus,
   });
   const footerSave = saveFooterStatus({ pillState: savePillState, isRealtime });
-  const tasks = plan.tasks.filter(
-    (t) =>
-      (!milestoneFilter || t.milestoneIds.includes(milestoneFilter)) &&
-      (!priorityFilter || t.priority === priorityFilter) &&
-      (!statusFilter || t.status === statusFilter),
+  const effectiveFilters = useMemo(
+    () => sanitizeTaskFilters(plan, filters),
+    [plan, filters],
   );
+  const assignees = useMemo(() => extractAssigneeNames(plan), [plan]);
+  const tasks = useMemo(
+    () => filterPlanningTasks(plan, effectiveFilters),
+    [plan, effectiveFilters],
+  );
+  const activeFilterChips = useMemo(
+    () => buildActiveFilterChips(plan, effectiveFilters),
+    [plan, effectiveFilters],
+  );
+  const hasFilters = hasActiveTaskFilters(effectiveFilters);
+  const clearFilters = () => setFilters(EMPTY_TASK_FILTERS);
+  const clearSingleFilter = (key: keyof PlanningTaskFilters) =>
+    setFilters((prev) => ({ ...prev, [key]: "" }));
   const stages = useMemo(() => planningStages(plan, today), [plan, today]);
   const selectedIndex = plan.milestones.findIndex((m) => m.id === selectedId);
   const selected =
@@ -589,7 +635,9 @@ export function PlanningView({
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 0);
   }
-  const hasFilters = !!(milestoneFilter || priorityFilter || statusFilter);
+  const showFilterBar =
+    (tab === "mingguan" && plan.tasks.length > 0) ||
+    (tab === "timeline" && plan.milestones.length > 0);
   return (
     <div
       className={`planning-shell ${tab === "peta" ? "planning-shell-map" : ""}`}
@@ -935,6 +983,8 @@ export function PlanningView({
             onToggleTask={handleToggleTask}
             onEditTask={openTaskEditor}
             onSelectMilestone={setSelectedId}
+            onGoToMilestone={openMilestoneInEditor}
+            onAddMilestone={startAddingMilestone}
             onTimeline={() => setTab("timeline")}
             onWeekly={() => setTab("mingguan")}
             onEdit={() => setTab("susun")}
@@ -966,7 +1016,7 @@ export function PlanningView({
                   showPercent: true,
                   emptyTitle: "Belum ada milestone",
                   emptyBody:
-                    "Tambahkan milestone pertama di Susun agar petanya tergambar di sini.",
+                    "Peta menampilkan milestone sebagai simpul dan tugas di bawahnya di atas kanvas yang bisa digeser. Tambahkan milestone pertama di Susun.",
                   emptyCta: "Buka Susun",
                   hint: "Ketuk milestone untuk detail · ikon di pojok simpul untuk melipat · geser peta · cubit/gulir zoom",
                 }}
@@ -1001,85 +1051,168 @@ export function PlanningView({
               })
             }
             focusedMilestone={focusedMilestone}
+            initialAddMilestone={initialAddMilestone}
+            onAddMilestoneHandled={handleAddMilestoneDone}
           />
         )}
         {(tab === "timeline" || tab === "mingguan") && (
           <>
-            <details
-              className="planning-filters"
-              open={hasFilters || undefined}
-            >
-              <summary>
-                Filter tugas
-                <span>
-                  {hasFilters
-                    ? `${tasks.length} dari ${plan.tasks.length} tugas`
-                    : "Semua tugas"}
-                  <ChevronDown width={16} height={16} />
-                </span>
-              </summary>
-              <div className="planning-filter-fields">
-                <PlanningField label="Milestone">
-                  <PlanningSelect
-                    value={milestoneFilter}
-                    onChange={(e) => setMilestoneFilter(e.target.value)}
+            {showFilterBar && (
+              <section
+                className="planning-filter-bar"
+                aria-label="Filter tugas"
+                data-filter-bar
+              >
+                <div className="planning-filter-bar-head">
+                  <span className="planning-filter-bar-title">
+                    Filter tugas
+                  </span>
+                  <span
+                    className="planning-filter-bar-count"
+                    role="status"
+                    aria-live="polite"
+                    data-filter-count
                   >
-                    <option value="">Semua milestone</option>
-                    {plan.milestones.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
+                    {hasFilters
+                      ? `Menampilkan ${tasks.length} dari ${plan.tasks.length} tugas`
+                      : `Semua ${plan.tasks.length} tugas`}
+                  </span>
+                </div>
+                <div className="planning-filter-fields">
+                  <PlanningField label="Milestone">
+                    <PlanningSelect
+                      value={effectiveFilters.milestoneId}
+                      onChange={(e) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          milestoneId: e.target.value,
+                        }))
+                      }
+                    >
+                      <option value="">Semua milestone</option>
+                      {plan.milestones.map((m, idx) => (
+                        <option key={m.id} value={m.id}>
+                          {String(idx + 1).padStart(2, "0")} {m.name}
+                        </option>
+                      ))}
+                    </PlanningSelect>
+                  </PlanningField>
+                  <PlanningField label="Penanggung jawab">
+                    <PlanningSelect
+                      value={effectiveFilters.assignee}
+                      onChange={(e) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          assignee: e.target.value,
+                        }))
+                      }
+                    >
+                      <option value="">Semua orang</option>
+                      {assignees.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                      {effectiveFilters.assignee &&
+                        effectiveFilters.assignee !== UNASSIGNED_FILTER &&
+                        !assignees.includes(effectiveFilters.assignee) && (
+                          <option value={effectiveFilters.assignee}>
+                            {effectiveFilters.assignee}
+                          </option>
+                        )}
+                      <option value={UNASSIGNED_FILTER}>
+                        Tanpa penanggung jawab
                       </option>
+                    </PlanningSelect>
+                  </PlanningField>
+                  <PlanningField label="Status">
+                    <PlanningSelect
+                      value={effectiveFilters.status}
+                      onChange={(e) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          status: e.target.value as StatusFilterValue,
+                        }))
+                      }
+                    >
+                      <option value="">Semua status</option>
+                      {(
+                        ["open", "todo", "in_progress", "done"] as const
+                      ).map((key) => (
+                        <option key={key} value={key}>
+                          {TASK_FILTER_STATUS_LABELS[key]}
+                        </option>
+                      ))}
+                    </PlanningSelect>
+                  </PlanningField>
+                  <PlanningField label="Prioritas">
+                    <PlanningSelect
+                      value={effectiveFilters.priority}
+                      onChange={(e) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          priority: e.target.value as "" | Priority,
+                        }))
+                      }
+                    >
+                      <option value="">Semua prioritas</option>
+                      {(["P0", "P1"] as const).map((key) => (
+                        <option key={key} value={key}>
+                          {TASK_PRIORITY_LABELS[key]}
+                        </option>
+                      ))}
+                    </PlanningSelect>
+                  </PlanningField>
+                </div>
+                {activeFilterChips.length > 0 && (
+                  <div
+                    className="planning-active-filters"
+                    role="group"
+                    aria-label="Filter aktif"
+                    data-active-filters
+                  >
+                    {activeFilterChips.map((chip) => (
+                      <span
+                        key={chip.key}
+                        className="planning-active-chip"
+                        data-active-filter={chip.key}
+                      >
+                        <span className="planning-active-chip-text">
+                          <strong>{chip.label}:</strong> {chip.valueLabel}
+                        </span>
+                        <button
+                          type="button"
+                          className="planning-active-chip-remove"
+                          aria-label={`Hapus filter ${chip.label}: ${chip.valueLabel}`}
+                          onClick={() => clearSingleFilter(chip.key)}
+                        >
+                          <Close width={14} height={14} />
+                        </button>
+                      </span>
                     ))}
-                  </PlanningSelect>
-                </PlanningField>
-                <PlanningField label="Prioritas">
-                  <PlanningSelect
-                    value={priorityFilter}
-                    onChange={(e) => setPriorityFilter(e.target.value)}
-                  >
-                    <option value="">Semua prioritas</option>
-                    <option value="P0">Utama</option>
-                    <option value="P1">Normal</option>
-                  </PlanningSelect>
-                </PlanningField>
-                <PlanningField label="Status">
-                  <PlanningSelect
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value)}
-                  >
-                    <option value="">Semua status</option>
-                    <option value="todo">Belum dimulai</option>
-                    <option value="in_progress">Berjalan</option>
-                    <option value="done">Selesai</option>
-                  </PlanningSelect>
-                </PlanningField>
-                {hasFilters && (
-                  <button
-                    className="planning-text-action"
-                    onClick={() => {
-                      setMilestoneFilter("");
-                      setPriorityFilter("");
-                      setStatusFilter("");
-                    }}
-                  >
-                    Hapus filter
-                  </button>
+                    <button
+                      type="button"
+                      className="planning-filter-reset"
+                      onClick={clearFilters}
+                    >
+                      Kosongkan filter
+                    </button>
+                  </div>
                 )}
-              </div>
-            </details>
-            {hasFilters && !tasks.length && (
-              <p className="planning-filter-empty" role="status">
-                Tidak ada tugas yang cocok. Ubah atau hapus filter untuk melihat
-                tugas lain.
-              </p>
+              </section>
             )}
             {tab === "timeline" ? (
               <PlanningTimeline
                 plan={plan}
                 tasks={tasks}
                 today={today}
-                milestoneId={milestoneFilter}
+                busy={busy}
+                milestoneId={effectiveFilters.milestoneId}
+                hasFilters={hasFilters}
                 onSelectMilestone={setSelectedId}
+                onEditTask={openTaskEditor}
+                onGoToSusun={() => setTab("susun")}
+                onClearFilters={clearFilters}
               />
             ) : (
               <PlanningWeekly
@@ -1089,6 +1222,8 @@ export function PlanningView({
                 busy={busy}
                 onToggleTask={handleToggleTask}
                 onEditTask={openTaskEditor}
+                onGoToSusun={() => setTab("susun")}
+                onClearFilters={clearFilters}
                 hasFilters={hasFilters}
               />
             )}
