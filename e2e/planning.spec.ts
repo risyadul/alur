@@ -135,6 +135,104 @@ test.describe("Planning localStorage harness", () => {
     await expect(page.getByText("Target 27 Mar 2027")).toBeVisible();
   });
 
+  test("legacy scenarioDates plan preview does not promise compression", async ({
+    page,
+  }) => {
+    await clearLocalAlur(page);
+    await page.evaluate(() => {
+      const legacy = {
+        schemaVersion: 1,
+        flows: [
+          {
+            id: "legacy-wed",
+            name: "Pernikahan Lama",
+            tujuan: "Data schemaVersion 1 lama",
+            createdAt: 1700000000000,
+            type: "planning",
+            stages: [],
+            planning: {
+              schemaVersion: 1,
+              templateId: "wedding",
+              scenarioId: "may",
+              targetDate: "2027-05-22",
+              milestones: [
+                {
+                  id: "M1",
+                  templateKey: "M1",
+                  name: "Persiapan awal",
+                  startDate: "2026-11-09",
+                  endDate: "2026-12-27",
+                  definitionOfDone: ["Kriteria 1"],
+                },
+                {
+                  id: "M2",
+                  templateKey: "M2",
+                  name: "Persiapan acara pernikahan",
+                  startDate: "2026-11-09",
+                  endDate: "2027-02-28",
+                  definitionOfDone: ["Kriteria 2"],
+                },
+                {
+                  id: "M3",
+                  templateKey: "M3",
+                  name: "Kesiapan & keselarasan",
+                  startDate: "2027-01-04",
+                  endDate: "2027-03-28",
+                  definitionOfDone: ["Kriteria 3"],
+                },
+                {
+                  id: "M4",
+                  templateKey: "M4",
+                  name: "Finalisasi & pelaksanaan",
+                  startDate: "2027-03-01",
+                  endDate: "2027-05-22",
+                  definitionOfDone: ["Kriteria 4"],
+                },
+              ],
+              tasks: [
+                {
+                  id: "followup-15",
+                  title: "Pelaksanaan akad dan walimah",
+                  milestoneIds: ["M4"],
+                  priority: "P0",
+                  status: "todo",
+                  startDate: "2027-05-16",
+                  dueDate: "2027-05-22",
+                  dependencies: [],
+                  scenarioDates: {
+                    march: { startDate: "2027-03-21", dueDate: "2027-03-27" },
+                    may: { startDate: "2027-05-16", dueDate: "2027-05-22" },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      };
+      window.localStorage.setItem("alurflow:data", JSON.stringify(legacy));
+    });
+    await page.goto("/f/legacy-wed", { waitUntil: "networkidle" });
+    await expect(
+      page.getByRole("heading", { name: "Pernikahan Lama" }),
+    ).toBeVisible();
+
+    await page.locator("details.planning-options > summary").click();
+    await page.getByRole("button", { name: "Skenario Maret" }).click();
+    const previewDialog = page.getByRole("dialog");
+    await expect(
+      previewDialog.getByText(/Jadwal skenario tetap tersimpan/i),
+    ).toBeVisible();
+    await expect(
+      previewDialog.getByText(/semua rentang dipadatkan/i),
+    ).toHaveCount(0);
+    await expect(
+      previewDialog.getByText(/Tanggal milestone yang kamu ubah manual/i),
+    ).toHaveCount(0);
+    await previewDialog.getByRole("button", { name: /Terapkan/ }).click();
+    await expect(previewDialog).toBeHidden();
+    await expect(page.getByText("Target 27 Mar 2027")).toBeVisible();
+  });
+
   test("Kriteria selesai panel is always visible, gated, and auto-resets with inline explanation", async ({
     page,
   }) => {

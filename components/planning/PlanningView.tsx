@@ -27,6 +27,7 @@ import {
   scenarioIdForTargetDate,
   TEMPLATE_MIN_DAYS,
   TEMPLATE_MIN_WEEKS,
+  usesLegacyScenarioDates,
   WEDDING_QUICK_DATES,
   weddingScheduleFeasibility,
 } from "@/lib/planning-template";
@@ -175,10 +176,21 @@ export function PlanningView({
         : null,
     [plan.templateId, targetDraft],
   );
+  const isLegacyTargetDraft = useMemo(
+    () => usesLegacyScenarioDates(plan, targetDraft),
+    [plan, targetDraft],
+  );
   const previewFeasibility = useMemo(
     () =>
       previewTargetDate ? weddingScheduleFeasibility(previewTargetDate) : null,
     [previewTargetDate],
+  );
+  const isLegacyPreview = useMemo(
+    () =>
+      previewTargetDate
+        ? usesLegacyScenarioDates(plan, previewTargetDate)
+        : false,
+    [plan, previewTargetDate],
   );
   async function save(
     next: PlanningData,
@@ -637,7 +649,7 @@ export function PlanningView({
                   disabled={
                     busy ||
                     !isCalendarDate(targetDraft) ||
-                    targetFeasibility?.level === "err"
+                    (!isLegacyTargetDraft && targetFeasibility?.level === "err")
                   }
                   onClick={() => {
                     setIsEditingTarget(false);
@@ -699,47 +711,60 @@ export function PlanningView({
           onChange={setTargetDraft}
         />
         {plan.templateId === "wedding" &&
-          targetFeasibility &&
-          isCalendarDate(targetDraft) && (
+          isCalendarDate(targetDraft) &&
+          (isLegacyTargetDraft ? (
             <div
               role="status"
-              className={`t-body-sm rounded-lg px-3.5 py-3 ${
-                targetFeasibility.level === "err"
-                  ? "border border-dashed border-[#8b857b] bg-line-2 text-ink"
-                  : targetFeasibility.level === "warn"
-                    ? "border-l-2 border-amber-rule bg-amber-soft text-amber-ink"
-                    : "bg-green-soft text-green-deep"
-              }`}
+              className="t-body-sm rounded-lg border border-line bg-paper px-3.5 py-3 text-muted"
             >
-              {targetFeasibility.level === "err" ? (
-                <>
-                  <strong className="font-semibold">
-                    Tanggal terlalu dekat.
-                  </strong>{" "}
-                  Untuk menghitung ulang jadwal template, pilih minimal 2 minggu
-                  dari hari ini (
-                  {formatDate(addDays(todayDate(), TEMPLATE_MIN_DAYS))} atau
-                  sesudahnya).
-                </>
-              ) : targetFeasibility.level === "warn" ? (
-                <>
-                  <strong className="font-semibold">
-                    Terlalu sedikit minggu: hanya {targetFeasibility.weeks}{" "}
-                    minggu sampai {formatDate(targetDraft)}.
-                  </strong>{" "}
-                  Template butuh sekitar {TEMPLATE_MIN_WEEKS} minggu.
-                </>
-              ) : (
-                <>
-                  <strong className="font-semibold">
-                    {targetFeasibility.weeks} minggu tersedia.
-                  </strong>{" "}
-                  Pilih “Tinjau perubahan jadwal” untuk melihat setiap perubahan
-                  sebelum diterapkan.
-                </>
-              )}
+              <strong className="font-semibold text-ink">
+                Jadwal skenario tetap tersimpan.
+              </strong>{" "}
+              Pilihan ini memakai tanggal skenario yang tersimpan di rencana ini
+              dan tidak dipadatkan ulang dari hari ini.
             </div>
-          )}
+          ) : (
+            targetFeasibility && (
+              <div
+                role="status"
+                className={`t-body-sm rounded-lg px-3.5 py-3 ${
+                  targetFeasibility.level === "err"
+                    ? "border border-dashed border-[#8b857b] bg-line-2 text-ink"
+                    : targetFeasibility.level === "warn"
+                      ? "border-l-2 border-amber-rule bg-amber-soft text-amber-ink"
+                      : "bg-green-soft text-green-deep"
+                }`}
+              >
+                {targetFeasibility.level === "err" ? (
+                  <>
+                    <strong className="font-semibold">
+                      Tanggal terlalu dekat.
+                    </strong>{" "}
+                    Untuk menghitung ulang jadwal template, pilih minimal 2
+                    minggu dari hari ini (
+                    {formatDate(addDays(todayDate(), TEMPLATE_MIN_DAYS))} atau
+                    sesudahnya).
+                  </>
+                ) : targetFeasibility.level === "warn" ? (
+                  <>
+                    <strong className="font-semibold">
+                      Terlalu sedikit minggu: hanya {targetFeasibility.weeks}{" "}
+                      minggu sampai {formatDate(targetDraft)}.
+                    </strong>{" "}
+                    Template butuh sekitar {TEMPLATE_MIN_WEEKS} minggu.
+                  </>
+                ) : (
+                  <>
+                    <strong className="font-semibold">
+                      {targetFeasibility.weeks} minggu tersedia.
+                    </strong>{" "}
+                    Pilih “Tinjau perubahan jadwal” untuk melihat setiap
+                    perubahan sebelum diterapkan.
+                  </>
+                )}
+              </div>
+            )
+          ))}
         <p className="t-body text-muted">
           Mengubah target saja tidak menggeser tanggal milestone atau tugas.
         </p>
@@ -775,7 +800,10 @@ export function PlanningView({
                 </Button>
                 <Button
                   className="flex-1"
-                  disabled={busy || previewFeasibility?.level === "err"}
+                  disabled={
+                    busy ||
+                    (!isLegacyPreview && previewFeasibility?.level === "err")
+                  }
                   onClick={async () => {
                     if (await save(proposal, { inModal: true })) {
                       setTargetDraft(proposal.targetDate);
@@ -793,50 +821,79 @@ export function PlanningView({
         {proposal && scheduleDiff && previewTargetDate && (
           <>
             <p className="t-body-sm text-muted">
-              Usulan jadwal untuk target{" "}
-              <strong className="text-ink">
-                {formatDate(proposal.targetDate)}
-              </strong>{" "}
-              ({formatDayDelta(scheduleDiff.targetDeltaDays)}). Tugas selesai,
-              penanggung jawab, catatan, dan ketergantungan tetap tersimpan.
-              Tugas buatanmu sendiri tidak bergeser.
+              {isLegacyPreview ? (
+                <>
+                  Usulan memakai jadwal skenario tetap untuk target{" "}
+                  <strong className="text-ink">
+                    {formatDate(proposal.targetDate)}
+                  </strong>{" "}
+                  ({formatDayDelta(scheduleDiff.targetDeltaDays)}). Status
+                  selesai, penanggung jawab, catatan, dan ketergantungan tetap
+                  tersimpan. Tugas tambahan tanpa jadwal skenario tidak
+                  bergeser.
+                </>
+              ) : (
+                <>
+                  Usulan jadwal untuk target{" "}
+                  <strong className="text-ink">
+                    {formatDate(proposal.targetDate)}
+                  </strong>{" "}
+                  ({formatDayDelta(scheduleDiff.targetDeltaDays)}). Tugas
+                  selesai, penanggung jawab, catatan, dan ketergantungan tetap
+                  tersimpan. Tugas buatanmu sendiri tidak bergeser.
+                </>
+              )}
             </p>
-            {previewFeasibility && previewFeasibility.level !== "ok" && (
+            {isLegacyPreview ? (
               <div
                 role="status"
-                className={`t-body-sm rounded-lg px-3.5 py-3 ${
-                  previewFeasibility.level === "err"
-                    ? "border border-dashed border-[#8b857b] bg-line-2 text-ink"
-                    : previewFeasibility.level === "warn"
-                      ? "border-l-2 border-amber-rule bg-amber-soft text-amber-ink"
-                      : "bg-green-soft text-green-deep"
-                }`}
+                className="t-body-sm rounded-lg border border-line bg-paper px-3.5 py-3 text-muted"
               >
-                {previewFeasibility.level === "err" ? (
-                  <>
-                    <strong className="font-semibold">
-                      Tanggal terlalu dekat.
-                    </strong>{" "}
-                    Pilih tanggal minimal 2 minggu dari hari ini.
-                  </>
-                ) : previewFeasibility.level === "warn" ? (
-                  <>
-                    <strong className="font-semibold">
-                      Terlalu sedikit minggu: hanya {previewFeasibility.weeks}{" "}
-                      minggu sampai {formatDate(proposal.targetDate)}.
-                    </strong>{" "}
-                    Template butuh sekitar {TEMPLATE_MIN_WEEKS} minggu, sehingga
-                    semua rentang dipadatkan.
-                  </>
-                ) : (
-                  <>
-                    <strong className="font-semibold">
-                      {previewFeasibility.weeks} minggu tersedia.
-                    </strong>{" "}
-                    Rentang milestone dipadatkan mulai dari hari ini.
-                  </>
-                )}
+                <strong className="font-semibold text-ink">
+                  Jadwal skenario tetap tersimpan.
+                </strong>{" "}
+                Pratinjau ini menerapkan tanggal skenario yang tersimpan pada
+                rencana ini tanpa memadatkan ulang rentang dari hari ini.
               </div>
+            ) : (
+              previewFeasibility &&
+              previewFeasibility.level !== "ok" && (
+                <div
+                  role="status"
+                  className={`t-body-sm rounded-lg px-3.5 py-3 ${
+                    previewFeasibility.level === "err"
+                      ? "border border-dashed border-[#8b857b] bg-line-2 text-ink"
+                      : previewFeasibility.level === "warn"
+                        ? "border-l-2 border-amber-rule bg-amber-soft text-amber-ink"
+                        : "bg-green-soft text-green-deep"
+                  }`}
+                >
+                  {previewFeasibility.level === "err" ? (
+                    <>
+                      <strong className="font-semibold">
+                        Tanggal terlalu dekat.
+                      </strong>{" "}
+                      Pilih tanggal minimal 2 minggu dari hari ini.
+                    </>
+                  ) : previewFeasibility.level === "warn" ? (
+                    <>
+                      <strong className="font-semibold">
+                        Terlalu sedikit minggu: hanya {previewFeasibility.weeks}{" "}
+                        minggu sampai {formatDate(proposal.targetDate)}.
+                      </strong>{" "}
+                      Template butuh sekitar {TEMPLATE_MIN_WEEKS} minggu,
+                      sehingga semua rentang dipadatkan.
+                    </>
+                  ) : (
+                    <>
+                      <strong className="font-semibold">
+                        {previewFeasibility.weeks} minggu tersedia.
+                      </strong>{" "}
+                      Rentang milestone dipadatkan mulai dari hari ini.
+                    </>
+                  )}
+                </div>
+              )
             )}
             {scheduleDiff.handEditedMilestones.length > 0 && (
               <div

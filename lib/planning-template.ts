@@ -537,6 +537,17 @@ export function proposeScenario(
   };
 }
 
+export function usesLegacyScenarioDates(
+  plan: PlanningData,
+  targetDate: string,
+): boolean {
+  if (plan.templateId !== "wedding") return false;
+  return (
+    scenarioIdForTargetDate(targetDate) !== undefined &&
+    plan.tasks.some((t) => Boolean(t.scenarioDates))
+  );
+}
+
 /**
  * Propose a recalculated wedding schedule for any chosen target date.
  * Preserves legacy `scenarioDates` behavior for existing plans when previewing
@@ -550,8 +561,7 @@ export function proposeWeddingSchedule(
 ): PlanningData {
   if (plan.templateId !== "wedding" || !isCalendarDate(targetDate)) return plan;
   const matchedScenario = scenarioIdForTargetDate(targetDate);
-  const hasLegacyScenarioDates = plan.tasks.some((t) => Boolean(t.scenarioDates));
-  if (hasLegacyScenarioDates && matchedScenario) {
+  if (usesLegacyScenarioDates(plan, targetDate) && matchedScenario) {
     return proposeScenario(plan, matchedScenario, anchorDate);
   }
 

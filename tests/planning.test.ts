@@ -30,6 +30,7 @@ import {
   formatDayDelta,
   proposeScenario,
   proposeWeddingSchedule,
+  usesLegacyScenarioDates,
   WEDDING_QUICK_DATES,
   weddingScheduleFeasibility,
 } from "../lib/planning-template";
@@ -254,6 +255,13 @@ describe("planning schedules and progress", () => {
       targetDate: "2027-06-01",
     };
     expect(detectHandEditedMilestones(legacyTargetOnly)).toEqual([]);
+
+    // Legacy fixed-scenario detection matches only legacy scenarioDates plans on March/May
+    const legacyPlan = createWeddingPlanning("may");
+    expect(usesLegacyScenarioDates(legacyPlan, "2027-03-27")).toBe(true);
+    expect(usesLegacyScenarioDates(legacyPlan, "2027-05-22")).toBe(true);
+    expect(usesLegacyScenarioDates(legacyPlan, "2027-08-15")).toBe(false);
+    expect(usesLegacyScenarioDates(basePlan, "2027-03-27")).toBe(false);
   });
   it("preserves work, IDs and custom tasks across scenario changes and round trips", () => {
     let plan = createWeddingPlanning("march");
