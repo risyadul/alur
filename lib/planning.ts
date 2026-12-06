@@ -203,9 +203,7 @@ export function formatMonthLongYear(date: string): string {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 export function compareTasksByDue(a: PlanningTask, b: PlanningTask): number {
-  return (
-    a.dueDate.localeCompare(b.dueDate) || a.title.localeCompare(b.title, "id")
-  );
+  return a.dueDate.localeCompare(b.dueDate);
 }
 
 export const CYCLE_DEPENDENCY_ERROR =
@@ -1616,6 +1614,7 @@ export interface ThisWeekSelection {
   tasks: PlanningTask[];
   doneCount: number;
   overdue: PlanningTask[];
+  upcoming: PlanningTask[];
 }
 
 export function selectThisWeekAndOverdue(
@@ -1636,6 +1635,10 @@ export function selectThisWeekAndOverdue(
   const overdue = plan.tasks
     .filter((t) => isTaskLate(t, safeToday))
     .sort(compareTasksByDue);
+  const upcoming = plan.tasks
+    .filter((t) => t.status !== "done" && t.dueDate > weekEnd)
+    .sort(compareTasksByDue)
+    .slice(0, 4);
   return {
     weekStart,
     weekEnd,
@@ -1644,6 +1647,7 @@ export function selectThisWeekAndOverdue(
     tasks,
     doneCount,
     overdue,
+    upcoming,
   };
 }
 

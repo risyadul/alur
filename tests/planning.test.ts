@@ -1763,12 +1763,12 @@ describe("planning header and navigation helpers", () => {
       expect(sunday.weekEnd).toBe("2026-12-06");
       expect(sunday.weekNumber).toBe(4);
       expect(sunday.totalWeeks).toBe(28);
-      // 4 tasks in week 4 (shared-14 due Dec 3, then Dec 6 sorted by title: K, P, S)
+      // 4 tasks in week 4 (shared-14 due Dec 3, then Dec 6 preserving plan order)
       expect(sunday.tasks.map((t) => t.id)).toEqual([
         "shared-14",
-        "shared-16",
         "shared-13",
         "shared-15",
+        "shared-16",
       ]);
       expect(sunday.doneCount).toBe(1);
       // Overdue excludes done shared-1 & shared-13 and excludes due-today shared-15/16,
@@ -1790,6 +1790,12 @@ describe("planning header and navigation helpers", () => {
       expect(yearEdge.weekStart).toBe("2026-12-28");
       expect(yearEdge.weekEnd).toBe("2027-01-03");
       expect(yearEdge.weekNumber).toBe(8);
+      expect(yearEdge.tasks).toHaveLength(0);
+      expect(yearEdge.upcoming.length).toBeGreaterThan(0);
+      expect(yearEdge.upcoming.length).toBeLessThanOrEqual(4);
+      expect(yearEdge.upcoming.every((t) => t.dueDate > "2027-01-03")).toBe(
+        true,
+      );
     });
 
     it("computes Perlu perhatian lists: waiting, unassigned, and milestones awaiting criteria review", () => {

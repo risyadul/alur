@@ -81,7 +81,7 @@ export function PlanningOverview({
   return (
     <div className="planning-overview">
       <section
-        className="planning-surface-card planning-minggu-card"
+        className="planning-surface-card planning-minggu-card planning-next-tasks"
         aria-labelledby="ringkasan-minggu-title"
       >
         <div className="planning-card-head">
@@ -146,6 +146,22 @@ export function PlanningOverview({
                 : "Tidak ada tugas dengan tenggat minggu ini."
           }
         />
+        {weekSummary.tasks.length === 0 && weekSummary.upcoming.length > 0 && (
+          <>
+            <div className="planning-subhead planning-subhead--bordered">
+              <span>Tugas berikutnya</span>
+            </div>
+            <TaskList
+              tasks={weekSummary.upcoming}
+              plan={plan}
+              today={today}
+              busy={busy}
+              onToggle={onToggleTask}
+              onEdit={onEditTask}
+              showMilestones
+            />
+          </>
+        )}
         <div className="planning-card-foot">
           <Button variant="sekunder" onClick={onWeekly}>
             Buka checklist mingguan
