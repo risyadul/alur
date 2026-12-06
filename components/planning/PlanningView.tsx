@@ -29,7 +29,6 @@ import {
   targetCountdown,
   todayDate,
   toggleTaskCompletion,
-  validatePlanning,
   type PendingSaveRetry,
   type PlanningData,
   type PlanningTab,
