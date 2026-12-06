@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { computeMapLayout, MAP, stageKey } from "../lib/map-layout";
 import {
   addDays,
@@ -12,6 +12,7 @@ import {
   isPlanningData,
   milestoneProgress,
   milestoneStatus,
+  msUntilNextLocalMidnight,
   parseMilestoneLink,
   planningCounts,
   planningStages,
@@ -23,6 +24,7 @@ import {
   resolveSavePillState,
   saveFooterStatus,
   setTaskStatus,
+  subscribeTodayDate,
   targetCountdown,
   toggleTaskCompletion,
   validatePlanning,
@@ -689,5 +691,83 @@ describe("planning header and navigation helpers", () => {
       nextPlan: localEdit,
     });
     expect(staleRetry).toBeNull();
+  });
+
+  describe("midnight date sync", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    it("refreshes today at local midnight, reschedules, and cleans up timer and listeners on unmount", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(2026, 11, 6, 23, 59, 50, 0));
+
+      const winListeners = new Map<string, Set<() => void>>();
+      const docListeners = new Map<string, Set<() => void>>();
+      const mockWindow = {
+        addEventListener: vi.fn((type: string, fn: () => void) => {
+          if (!winListeners.has(type)) winListeners.set(type, new Set());
+          winListeners.get(type)!.add(fn);
+        }),
+        removeEventListener: vi.fn((type: string, fn: () => void) => {
+          winListeners.get(type)?.delete(fn);
+        }),
+      };
+      const mockDocument = {
+        visibilityState: "visible",
+        addEventListener: vi.fn((type: string, fn: () => void) => {
+          if (!docListeners.has(type)) docListeners.set(type, new Set());
+          docListeners.get(type)!.add(fn);
+        }),
+        removeEventListener: vi.fn((type: string, fn: () => void) => {
+          docListeners.get(type)?.delete(fn);
+        }),
+      };
+      vi.stubGlobal("window", mockWindow);
+      vi.stubGlobal("document", mockDocument);
+
+      expect(msUntilNextLocalMidnight(new Date(2026, 11, 6, 23, 59, 50, 0))).toBe(
+        10_050,
+      );
+
+      const updates: string[] = [];
+      const cleanup = subscribeTodayDate((next) => updates.push(next));
+      expect(vi.getTimerCount()).toBe(1);
+
+      // Before midnight: no update yet
+      vi.advanceTimersByTime(9_000);
+      expect(updates).toEqual([]);
+
+      // Cross midnight to 2026-12-07
+      vi.advanceTimersByTime(1_100);
+      expect(updates).toEqual(["2026-12-07"]);
+      expect(vi.getTimerCount()).toBe(1);
+
+      // Cross next midnight to 2026-12-08
+      vi.advanceTimersByTime(24 * 60 * 60 * 1000 + 100);
+      expect(updates).toEqual(["2026-12-07", "2026-12-08"]);
+
+      // Focus event syncs immediately if clock jumped
+      vi.setSystemTime(new Date(2026, 11, 9, 8, 0, 0, 0));
+      for (const fn of winListeners.get("focus") ?? []) fn();
+      expect(updates).toEqual(["2026-12-07", "2026-12-08", "2026-12-09"]);
+
+      // Cleanup clears timer and removes both event listeners
+      cleanup();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(mockWindow.removeEventListener).toHaveBeenCalledWith(
+        "focus",
+        expect.any(Function),
+      );
+      expect(mockDocument.removeEventListener).toHaveBeenCalledWith(
+        "visibilitychange",
+        expect.any(Function),
+      );
+
+      // Advancing further after cleanup triggers no more updates
+      vi.advanceTimersByTime(48 * 60 * 60 * 1000);
+      expect(updates).toEqual(["2026-12-07", "2026-12-08", "2026-12-09"]);
+    });
   });
 });

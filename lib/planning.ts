@@ -57,6 +57,78 @@ export function todayDate(): string {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
+
+export function msUntilNextLocalMidnight(now: Date = new Date()): number {
+  const nextMidnight = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+    0,
+    0,
+    0,
+    50,
+  );
+  return Math.max(1_000, nextMidnight.getTime() - now.getTime());
+}
+
+/**
+ * Subscribe to local calendar day rollovers via a local-midnight timeout plus
+ * focus/visibility sync (for slept machines), returning a cleanup function that
+ * cancels the timer and removes all listeners.
+ */
+export function subscribeTodayDate(
+  onChange: (today: string) => void,
+): () => void {
+  let current = todayDate();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
+
+  const sync = () => {
+    const next = todayDate();
+    if (next !== current) {
+      current = next;
+      onChange(next);
+    }
+  };
+
+  const schedule = () => {
+    if (disposed) return;
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      sync();
+      schedule();
+    }, msUntilNextLocalMidnight());
+  };
+
+  const onVisibility = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      sync();
+    }
+  };
+
+  schedule();
+  if (typeof window !== "undefined") {
+    window.addEventListener("focus", sync);
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibility);
+  }
+
+  return () => {
+    disposed = true;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("focus", sync);
+    }
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibility);
+    }
+  };
+}
 export function isCalendarDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
     return false;
