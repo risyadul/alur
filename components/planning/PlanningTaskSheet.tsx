@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  mergeEditedTask,
   removeTask,
-  setTaskStatus,
   validatePlanning,
   type PlanningData,
   type PlanningTask,
@@ -69,8 +69,13 @@ function PlanningTaskSheetInner({
   onSave: SavePlanning;
   onClose: () => void;
 }) {
+  const [baseTask, setBaseTask] = useState<PlanningTask>(() => initialTask);
+  const [existedAtOpen] = useState(() =>
+    plan.tasks.some((t) => t.id === initialTask.id),
+  );
   const [draft, setDraft] = useState<PlanningTask>(() => initialTask);
   const [error, setError] = useState("");
+  const [hasConflict, setHasConflict] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [extraOpen, setExtraOpen] = useState(focusField === "assignee");
   const assigneeRef = useRef<HTMLInputElement>(null);
@@ -104,38 +109,35 @@ function PlanningTaskSheetInner({
     });
   }
 
-  async function save() {
-    const trimmedAssignee = draft.assignee?.trim();
-    const trimmedOutput = draft.expectedOutput?.trim();
-    const trimmedNotes = draft.notes?.trim();
-    const value: PlanningTask = {
-      ...draft,
-      title: draft.title.trim(),
-    };
-    if (trimmedAssignee) value.assignee = trimmedAssignee;
-    else delete value.assignee;
-    if (trimmedOutput) value.expectedOutput = trimmedOutput;
-    else delete value.expectedOutput;
-    if (trimmedNotes) value.notes = trimmedNotes;
-    else delete value.notes;
+  function reloadLatestTask() {
+    const latest = plan.tasks.find((t) => t.id === draft.id);
+    if (!latest) {
+      setHasConflict(false);
+      setError(
+        "Tugas ini sudah dihapus di tempat lain. Tutup dialog untuk melihat data terbaru.",
+      );
+      return;
+    }
+    setBaseTask(latest);
+    setDraft(latest);
+    setError("");
+    setHasConflict(false);
+  }
 
-    const withStatus = setTaskStatus(
-      { ...plan, tasks: [value] },
-      value.id,
-      value.status,
-    ).tasks[0];
-    const next: PlanningData = {
-      ...plan,
-      tasks: plan.tasks.some((t) => t.id === value.id)
-        ? plan.tasks.map((t) => (t.id === value.id ? withStatus : t))
-        : [...plan.tasks, withStatus],
-    };
-    const validation = validatePlanning(next);
+  async function save() {
+    const merged = mergeEditedTask(plan, baseTask, draft, existedAtOpen);
+    if (!merged.ok) {
+      setError(merged.message);
+      setHasConflict(merged.kind === "conflict");
+      return;
+    }
+    setHasConflict(false);
+    const validation = validatePlanning(merged.plan);
     if (validation) {
       setError(validation);
       return;
     }
-    if (await onSave(next)) {
+    if (await onSave(merged.plan)) {
       onClose();
     } else {
       setError("Perubahan belum tersimpan. Periksa koneksi dan coba lagi.");
@@ -159,9 +161,18 @@ function PlanningTaskSheetInner({
       footer={
         <>
           {error && (
-            <p role="alert" className="t-body mb-3 text-danger">
-              {error}
-            </p>
+            <div role="alert" className="mb-3 flex flex-wrap items-center gap-2">
+              <p className="t-body flex-1 text-danger">{error}</p>
+              {hasConflict && existing && (
+                <Button
+                  variant="sekunder"
+                  disabled={busy}
+                  onClick={reloadLatestTask}
+                >
+                  Muat data terbaru
+                </Button>
+              )}
+            </div>
           )}
           {deleting ? (
             <div>

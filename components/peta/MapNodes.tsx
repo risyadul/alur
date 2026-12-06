@@ -143,7 +143,7 @@ export function ItemNode({
       data-attention={isAttention ? "late" : undefined}
       className={
         isAttention
-          ? "flex min-h-[40px] w-[150px] items-center gap-1.5 rounded-[10px] border border-[#e6cf9f] bg-amber-soft px-3 py-[9px] shadow-[inset_2px_0_0_var(--color-amber-rule),var(--shadow-node)]"
+          ? "flex min-h-[40px] w-[150px] items-center gap-1.5 rounded-[10px] border border-amber-border bg-amber-soft px-3 py-[9px] shadow-[inset_2px_0_0_var(--color-amber-rule),var(--shadow-node)]"
           : "flex min-h-[40px] w-[150px] items-center gap-1.5 rounded-[10px] border border-line bg-surface px-3 py-[9px] shadow-node"
       }
     >
@@ -196,7 +196,7 @@ export function DescNode({
       data-attention={isAttention ? "late" : undefined}
       className={
         isAttention
-          ? "flex min-h-[40px] w-[210px] items-center rounded-[10px] border border-[#e6cf9f] bg-amber-soft px-3 py-[9px] shadow-[inset_2px_0_0_var(--color-amber-rule),var(--shadow-node)]"
+          ? "flex min-h-[40px] w-[210px] items-center rounded-[10px] border border-amber-border bg-amber-soft px-3 py-[9px] shadow-[inset_2px_0_0_var(--color-amber-rule),var(--shadow-node)]"
           : "flex min-h-[40px] w-[210px] items-center rounded-[10px] border border-line-2 bg-surface px-3 py-[9px] shadow-node"
       }
     >

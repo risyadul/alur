@@ -1,7 +1,6 @@
 import {
   dayNumber,
   milestoneProgress,
-  setTaskStatus,
   type PlanningData,
   type PlanningTask,
 } from "@/lib/planning";
@@ -9,14 +8,12 @@ import { Button } from "@/components/ui/Button";
 import { ArrowRight } from "@/components/ui/icons";
 import { MilestoneHeader } from "./MilestoneHeader";
 import { TaskList, type TaskEditOptions } from "./TaskRow";
-import type { SavePlanning } from "./PlanningEditor";
 
 type Props = {
   plan: PlanningData;
   today: string;
   busy: boolean;
-  onSave: SavePlanning;
-  onToggleTask?: (taskId: string, checked: boolean) => void;
+  onToggleTask: (taskId: string, checked: boolean) => void;
   onEditTask: (task: PlanningTask, options?: TaskEditOptions) => void;
   onSelectMilestone: (id: string) => void;
   onTimeline: () => void;
@@ -28,7 +25,6 @@ export function PlanningOverview({
   plan,
   today,
   busy,
-  onSave,
   onToggleTask,
   onEditTask,
   onSelectMilestone,
@@ -58,14 +54,6 @@ export function PlanningOverview({
     date = next.toISOString().slice(0, 10);
   }
 
-  const handleToggle = (taskId: string, checked: boolean) => {
-    if (onToggleTask) {
-      onToggleTask(taskId, checked);
-    } else {
-      void onSave(setTaskStatus(plan, taskId, checked ? "done" : "todo"));
-    }
-  };
-
   return (
     <div className="planning-overview">
       <section
@@ -84,7 +72,7 @@ export function PlanningOverview({
             plan={plan}
             today={today}
             busy={busy}
-            onToggle={handleToggle}
+            onToggle={onToggleTask}
             onEdit={onEditTask}
             showMilestones
             emptyMessage={

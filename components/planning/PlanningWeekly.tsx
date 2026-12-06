@@ -1,13 +1,11 @@
 import {
   isTaskLate,
   progress,
-  setTaskStatus,
   weeklyPlan,
   type PlanningData,
   type PlanningTask,
 } from "@/lib/planning";
 import { ChevronDown, Check } from "@/components/ui/icons";
-import type { SavePlanning } from "./PlanningEditor";
 import { formatDateRange } from "./PlanningFields";
 import { TaskList, type TaskEditOptions } from "./TaskRow";
 
@@ -16,8 +14,7 @@ type WeeklyProps = {
   plan: PlanningData;
   today: string;
   busy: boolean;
-  onSave: SavePlanning;
-  onToggleTask?: (taskId: string, checked: boolean) => void;
+  onToggleTask: (taskId: string, checked: boolean) => void;
   onEditTask: (task: PlanningTask, options?: TaskEditOptions) => void;
   hasFilters?: boolean;
 };
@@ -27,7 +24,6 @@ export function PlanningWeekly({
   tasks,
   today,
   busy,
-  onSave,
   onToggleTask,
   onEditTask,
   hasFilters = false,
@@ -37,14 +33,6 @@ export function PlanningWeekly({
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const visibleIds = new Set(tasks.map((t) => t.id));
   const weeks = weeklyPlan(plan);
-
-  const handleToggle = (taskId: string, checked: boolean) => {
-    if (onToggleTask) {
-      onToggleTask(taskId, checked);
-    } else {
-      void onSave(setTaskStatus(plan, taskId, checked ? "done" : "todo"));
-    }
-  };
 
   return (
     <section>
@@ -74,7 +62,7 @@ export function PlanningWeekly({
             plan={plan}
             today={today}
             busy={busy}
-            onToggle={handleToggle}
+            onToggle={onToggleTask}
             onEdit={onEditTask}
             showMilestones
           />
@@ -139,7 +127,7 @@ export function PlanningWeekly({
                       plan={plan}
                       today={today}
                       busy={busy}
-                      onToggle={handleToggle}
+                      onToggle={onToggleTask}
                       onEdit={onEditTask}
                       showMilestones
                       inOriginalWeek

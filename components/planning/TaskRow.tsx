@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   buildTaskChips,
   formatTaskDue,
@@ -21,13 +22,13 @@ type TaskRowProps = {
   onEdit: (task: PlanningTask, options?: TaskEditOptions) => void;
   showMilestones?: boolean;
   inOriginalWeek?: boolean;
-  className?: string;
 };
 
 /**
  * Shared task row used across Ringkasan, Susun, Mingguan, and milestone detail.
  * Displays checkbox, title, due chip, fixed-order field chips (with interactive ghost
- * "+ Penanggung jawab" when empty), and truncated Hasil/Catatan with full text on hover.
+ * "+ Penanggung jawab" when empty), and truncated Hasil/Catatan reachable by hover,
+ * inline tap/keyboard expansion, and the task form.
  */
 export function TaskRow({
   task,
@@ -38,8 +39,9 @@ export function TaskRow({
   onEdit,
   showMilestones = false,
   inOriginalWeek = false,
-  className = "",
 }: TaskRowProps) {
+  const [outputExpanded, setOutputExpanded] = useState(false);
+  const [notesExpanded, setNotesExpanded] = useState(false);
   const isDone = task.status === "done";
   const due = formatTaskDue(task, today);
   const chips = buildTaskChips(plan, task, { showMilestones });
@@ -48,7 +50,7 @@ export function TaskRow({
 
   return (
     <li
-      className={`planning-task-row${due.isLate ? " is-late" : ""}${isDone ? " is-done" : ""}${className ? ` ${className}` : ""}`}
+      className={`planning-task-row${due.isLate ? " is-late" : ""}${isDone ? " is-done" : ""}`}
       data-task-row
       data-task-id={task.id}
       data-attention={due.isLate ? "late" : undefined}
@@ -183,18 +185,38 @@ export function TaskRow({
           )}
         </div>
         {expectedOutput && (
-          <p
-            className="planning-task-out"
+          <button
+            type="button"
+            className={`planning-task-out-btn${outputExpanded ? " is-expanded" : ""}`}
             data-task-output
+            aria-expanded={outputExpanded}
+            aria-label={
+              outputExpanded
+                ? `Ringkas hasil untuk ${task.title}`
+                : `Lihat hasil lengkap untuk ${task.title}`
+            }
             title={expectedOutput}
+            onClick={() => setOutputExpanded((v) => !v)}
           >
             Hasil: {expectedOutput}
-          </p>
+          </button>
         )}
         {notes && (
-          <p className="planning-task-out" data-task-notes title={notes}>
+          <button
+            type="button"
+            className={`planning-task-out-btn${notesExpanded ? " is-expanded" : ""}`}
+            data-task-notes
+            aria-expanded={notesExpanded}
+            aria-label={
+              notesExpanded
+                ? `Ringkas catatan untuk ${task.title}`
+                : `Lihat catatan lengkap untuk ${task.title}`
+            }
+            title={notes}
+            onClick={() => setNotesExpanded((v) => !v)}
+          >
             Catatan: {notes}
-          </p>
+          </button>
         )}
       </div>
     </li>
@@ -211,7 +233,6 @@ type TaskListProps = {
   showMilestones?: boolean;
   inOriginalWeek?: boolean;
   emptyMessage?: string;
-  rowClassName?: string;
 };
 
 export function TaskList({
@@ -224,7 +245,6 @@ export function TaskList({
   showMilestones = false,
   inOriginalWeek = false,
   emptyMessage = "Tidak ada tugas.",
-  rowClassName = "",
 }: TaskListProps) {
   if (!tasks.length) {
     return <p className="planning-empty-inline">{emptyMessage}</p>;
@@ -242,7 +262,6 @@ export function TaskList({
           onEdit={onEdit}
           showMilestones={showMilestones}
           inOriginalWeek={inOriginalWeek}
-          className={rowClassName}
         />
       ))}
     </ul>

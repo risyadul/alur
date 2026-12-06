@@ -34,6 +34,7 @@ type MilestoneHeaderProps = {
   plan: PlanningData;
   variant?: MilestoneHeaderVariant;
   asHeading?: boolean;
+  hideTitle?: boolean;
   trailing?: ReactNode;
 };
 
@@ -47,6 +48,7 @@ export function MilestoneHeader({
   plan,
   variant = "card",
   asHeading = false,
+  hideTitle = false,
   trailing,
 }: MilestoneHeaderProps) {
   const progress = milestoneProgress(plan, milestone.id);
@@ -56,19 +58,22 @@ export function MilestoneHeader({
 
   return (
     <span
-      className={`planning-ms-head planning-ms-head--${variant}${trailing ? " has-trailing" : ""}`}
+      className={`planning-ms-head planning-ms-head--${variant}${trailing ? " has-trailing" : ""}${hideTitle ? " is-title-hidden" : ""}`}
       data-milestone-header={variant}
       data-milestone-id={milestone.id}
     >
-      <span className="planning-ms-num" aria-hidden="true">
-        {num}
-      </span>
+      {!hideTitle && (
+        <span className="planning-ms-num" aria-hidden="true">
+          {num}
+        </span>
+      )}
       <span className="planning-ms-title-wrap">
-        {asHeading ? (
-          <h3 className="planning-ms-name">{milestone.name}</h3>
-        ) : (
-          <span className="planning-ms-name">{milestone.name}</span>
-        )}
+        {!hideTitle &&
+          (asHeading ? (
+            <h3 className="planning-ms-name">{milestone.name}</h3>
+          ) : (
+            <span className="planning-ms-name">{milestone.name}</span>
+          ))}
         <span className="planning-ms-range">
           {formatDateRange(milestone.startDate, milestone.endDate)}
         </span>

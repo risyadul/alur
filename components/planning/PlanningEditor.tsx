@@ -3,7 +3,6 @@ import { createId } from "@/lib/id";
 import {
   canApproveMilestone,
   removeMilestone,
-  setTaskStatus,
   todayDate,
   validatePlanning,
   type PlanningData,
@@ -36,7 +35,7 @@ export function PlanningEditor({
   plan: PlanningData;
   today: string;
   onSave: SavePlanning;
-  onToggleTask?: (taskId: string, checked: boolean) => void;
+  onToggleTask: (taskId: string, checked: boolean) => void;
   onEditTask: (task: PlanningTask, options?: TaskEditOptions) => void;
   busy: boolean;
   resetReasons?: Readonly<Record<string, string>>;
@@ -134,14 +133,6 @@ export function PlanningEditor({
     else setError("Penghapusan belum tersimpan. Coba lagi.");
   }
 
-  const handleToggle = (taskId: string, checked: boolean) => {
-    if (onToggleTask) {
-      onToggleTask(taskId, checked);
-    } else {
-      void onSave(setTaskStatus(plan, taskId, checked ? "done" : "todo"));
-    }
-  };
-
   return (
     <>
       <div className="planning-section-heading flex-wrap">
@@ -234,9 +225,8 @@ export function PlanningEditor({
                   plan={plan}
                   today={today}
                   busy={busy}
-                  onToggle={handleToggle}
+                  onToggle={onToggleTask}
                   onEdit={onEditTask}
-                  rowClassName="planning-editor-task"
                   emptyMessage="Belum ada tugas. Tambahkan tugas pertama untuk milestone ini."
                 />
                 <div className="planning-editor-footer">

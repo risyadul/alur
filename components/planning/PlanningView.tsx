@@ -923,7 +923,6 @@ export function PlanningView({
             plan={plan}
             today={today}
             busy={busy}
-            onSave={save}
             onToggleTask={handleToggleTask}
             onEditTask={openTaskEditor}
             onSelectMilestone={setSelectedId}
@@ -1079,7 +1078,6 @@ export function PlanningView({
                 tasks={tasks}
                 today={today}
                 busy={busy}
-                onSave={save}
                 onToggleTask={handleToggleTask}
                 onEditTask={openTaskEditor}
                 hasFilters={hasFilters}
@@ -1540,7 +1538,11 @@ export function PlanningView({
       <Sheet
         isOpen={!!selected}
         onClose={() => setSelectedId(null)}
-        title={selected?.name || "Milestone"}
+        title={
+          selected
+            ? `${String(selectedIndex + 1).padStart(2, "0")} ${selected.name}`
+            : "Milestone"
+        }
         isWide
         footer={
           selected && (
@@ -1560,6 +1562,7 @@ export function PlanningView({
               index={selectedIndex}
               plan={plan}
               variant="detail"
+              hideTitle
             />
             {selected.description && (
               <p className="t-body text-muted">{selected.description}</p>

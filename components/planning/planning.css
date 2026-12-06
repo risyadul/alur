@@ -30,6 +30,7 @@
     .planning-save-retry,
     .planning-task-title-btn,
     .planning-chip-hit,
+    .planning-task-out-btn,
     .planning-milestone-row,
     .planning-timeline-label--milestone,
     .planning-timeline-bar
@@ -835,6 +836,13 @@
   background: var(--color-paper);
   border: 1px solid var(--color-line);
 }
+.planning-ms-head--detail.is-title-hidden {
+  grid-template-columns: minmax(0, 1fr);
+}
+.planning-ms-head--detail.is-title-hidden .planning-ms-stats,
+.planning-ms-head--detail.is-title-hidden .planning-ms-prog {
+  grid-column: 1 / -1;
+}
 .planning-ms-head--timeline {
   grid-template-columns: 24px minmax(0, 1fr);
   gap: 2px 6px;
@@ -928,10 +936,10 @@
 .planning-task-row.is-late {
   background: var(--color-amber-soft);
   box-shadow: inset 2px 0 0 var(--color-amber-rule);
-  border-top-color: #ecdcb8;
+  border-top-color: var(--color-amber-line);
 }
 .planning-task-row.is-late:hover {
-  background: #f1e1bf;
+  background: var(--color-amber-hover);
 }
 .planning-task-check {
   width: 44px;
@@ -1035,6 +1043,8 @@
   gap: 6px;
   margin-top: 8px;
   min-width: 0;
+  position: relative;
+  z-index: 2;
 }
 .planning-chip-hit {
   display: inline-flex;
@@ -1120,8 +1130,8 @@
 }
 .planning-chip-wait {
   color: var(--color-amber-ink);
-  background: #fbf4e4;
-  border-color: #e6cf9f;
+  background: var(--color-amber-tint);
+  border-color: var(--color-amber-border);
 }
 .planning-chip-wait > span {
   max-width: 24ch;
@@ -1140,7 +1150,7 @@
   .planning-chip:not(.planning-chip-wait):not(.planning-chip-ghost):not(
     .planning-chip-doing
   ):not(.planning-chip-owner):not(.planning-chip-utama) {
-  color: #5c574f;
+  color: var(--color-muted-on-amber);
 }
 .planning-also-late {
   font-size: 11px;
@@ -1148,18 +1158,46 @@
   color: var(--color-amber-ink);
   font-weight: 600;
 }
-.planning-task-out {
-  margin: 6px 0 0;
+.planning-task-out-btn {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 13px 0;
+  margin: -6px 0 -10px;
+  border: 0;
+  background: none;
+  text-align: left;
   font-size: 12px;
-  line-height: 17px;
+  line-height: 18px;
   color: var(--color-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 100%;
+  position: relative;
+  z-index: 1;
 }
-.planning-task-row.is-late .planning-task-out {
-  color: #5c574f;
+.planning-task-out-btn:hover {
+  color: var(--color-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--planning-control);
+  text-underline-offset: 3px;
+}
+.planning-task-out-btn.is-expanded {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  color: var(--color-ink);
+  padding: 10px 0;
+  margin: -2px 0 -6px;
+}
+.planning-task-row.is-late .planning-task-out-btn {
+  color: var(--color-muted-on-amber);
+}
+.planning-task-row.is-late .planning-task-out-btn:hover,
+.planning-task-row.is-late .planning-task-out-btn.is-expanded {
+  color: var(--color-ink);
 }
 .planning-empty {
   padding: 32px 20px;
@@ -1373,22 +1411,6 @@
 .planning-date-changes span {
   color: var(--planning-secondary);
 }
-.planning-detail-progress {
-  padding: 16px;
-  background: var(--color-paper);
-  border-radius: 8px;
-  display: grid;
-  gap: 10px;
-}
-.planning-detail-progress strong {
-  font-family: var(--font-serif);
-  font-size: 28px;
-  font-weight: 500;
-  color: var(--color-green);
-}
-.planning-detail-progress > span {
-  font-size: 13px;
-}
 .planning-dod-list {
   list-style: disc;
   padding-left: 20px;
@@ -1579,7 +1601,7 @@
   border-top: 1px solid var(--color-line-2);
 }
 .planning-overdue {
-  border: 1px solid #e6cf9f;
+  border: 1px solid var(--color-amber-border);
   background: var(--color-surface);
   border-radius: 10px;
   overflow: hidden;
@@ -1590,7 +1612,7 @@
   padding: 12px 16px;
   background: var(--color-amber-soft);
   box-shadow: inset 2px 0 0 var(--color-amber-rule);
-  border-bottom: 1px solid #ecdcb8;
+  border-bottom: 1px solid var(--color-amber-line);
 }
 .planning-overdue h3 {
   font-family: var(--font-serif);
@@ -1659,12 +1681,23 @@
   margin-top: 4px;
 }
 .planning-timeline-row.is-late .planning-timeline-meta {
-  color: #5c574f;
+  color: var(--color-muted-on-amber);
 }
 .planning-timeline-meta.is-late,
 .planning-timeline-wait {
   color: var(--color-amber-ink) !important;
   font-weight: 600;
+}
+.planning-timeline-dep-done {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  color: var(--color-green-deep) !important;
+  font-weight: 500;
+}
+.planning-timeline-dep-check {
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 .planning-timeline-head {
   display: flex;
@@ -1741,7 +1774,8 @@
   background: var(--color-green);
 }
 .planning-timeline-taskbar[data-status="in_progress"] {
-  background: #987026;
+  background: var(--color-green-soft);
+  border: 1.5px solid var(--color-green);
 }
 .planning-timeline-taskbar[data-attention="late"] {
   background: var(--color-amber-soft);
@@ -1755,6 +1789,10 @@
   width: 5px;
   background: inherit;
   border-radius: 2px;
+}
+.planning-timeline-taskbar[data-status="in_progress"] .planning-timeline-due {
+  top: -4.5px;
+  background: var(--color-green-deep);
 }
 .planning-timeline-taskbar[data-attention="late"] .planning-timeline-due {
   top: -4.5px;
@@ -1784,7 +1822,8 @@
   background: var(--color-green);
 }
 .planning-timeline-legend [data-status="in_progress"] {
-  background: #987026;
+  background: var(--color-green-soft);
+  border: 1.5px solid var(--color-green);
 }
 .planning-timeline-legend [data-attention="late"] {
   background: var(--color-amber-soft);
@@ -1822,6 +1861,19 @@ summary::-webkit-details-marker {
   .planning-ms-head--roadmap,
   .planning-ms-head--detail {
     grid-template-columns: 38px minmax(0, 1fr) auto;
+  }
+  .planning-ms-head--detail.is-title-hidden {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .planning-ms-head--detail.is-title-hidden .planning-ms-stats {
+    grid-column: 2;
+    grid-row: 1;
+    margin-top: 0;
+    align-self: start;
+    justify-content: flex-end;
+  }
+  .planning-ms-head--detail.is-title-hidden .planning-ms-prog {
+    grid-column: 1 / -1;
   }
   .planning-ms-head--card.has-trailing,
   .planning-ms-head--roadmap.has-trailing {

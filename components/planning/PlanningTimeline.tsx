@@ -1,18 +1,19 @@
 import { useState } from "react";
 import {
   addDays,
-  blockedBy,
   dayNumber,
   formatDate,
   formatDateRange,
   formatTaskDue,
   milestoneProgress,
   mondayOf,
+  partitionTaskDependencies,
   TASK_PRIORITY_LABELS,
   TASK_STATUS_LABELS,
   type PlanningData,
   type PlanningTask,
 } from "@/lib/planning";
+import { Check } from "@/components/ui/icons";
 import { MilestoneHeader } from "./MilestoneHeader";
 import { PlanningField, PlanningSelect } from "./PlanningFields";
 
@@ -187,8 +188,7 @@ export function PlanningTimeline({
             {showTasks &&
               tasks.map((task) => {
                 const due = formatTaskDue(task, today);
-                const blockers =
-                  task.status !== "done" ? blockedBy(plan, task) : [];
+                const deps = partitionTaskDependencies(plan, task);
                 return (
                   <div
                     key={task.id}
@@ -217,9 +217,33 @@ export function PlanningTimeline({
                         {TASK_PRIORITY_LABELS[task.priority]} ·{" "}
                         {TASK_STATUS_LABELS[task.status]}
                       </span>
-                      {blockers.length > 0 && (
-                        <span className="planning-timeline-meta planning-timeline-wait">
-                          Menunggu: {blockers.map((t) => t.title).join(", ")}
+                      {deps.waiting.length > 0 && (
+                        <span
+                          className={`planning-timeline-meta${task.status !== "done" ? " planning-timeline-wait" : ""}`}
+                          data-timeline-dep-waiting
+                        >
+                          {task.status !== "done"
+                            ? "Menunggu: "
+                            : "Prasyarat belum selesai: "}
+                          {deps.waiting.map((t) => t.title).join(", ")}
+                        </span>
+                      )}
+                      {deps.completed.length > 0 && (
+                        <span
+                          className="planning-timeline-meta planning-timeline-dep-done"
+                          data-timeline-dep-done
+                        >
+                          <Check
+                            width={12}
+                            height={12}
+                            className="planning-timeline-dep-check"
+                          />
+                          <span>
+                            Prasyarat selesai:{" "}
+                            <span className="line-through">
+                              {deps.completed.map((t) => t.title).join(", ")}
+                            </span>
+                          </span>
                         </span>
                       )}
                     </div>
