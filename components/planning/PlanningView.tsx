@@ -1,25 +1,38 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import type { PlanningFlow } from "@/lib/types";
 import type { StorageStatus } from "@/lib/storage";
 import {
   addDays,
   blockedBy,
   canApproveMilestone,
+  defaultPlanningTab,
   formatDate,
+  formatShortDate,
   isCalendarDate,
   milestoneProgress,
   milestoneStatus,
   parseMilestoneLink,
+  planningCounts,
   planningStages,
-  progress,
   reconcileMilestoneApprovals,
+  resolveSavePillState,
+  targetCountdown,
   todayDate,
   toggleTaskCompletion,
   validatePlanning,
   type PlanningData,
+  type PlanningTab,
   type TaskStatus,
 } from "@/lib/planning";
 import {
+  activeScenarioSelection,
   computeScheduleDiff,
   formatDayDelta,
   proposeWeddingSchedule,
@@ -33,7 +46,16 @@ import {
 } from "@/lib/planning-template";
 import { Button } from "@/components/ui/Button";
 import { Sheet } from "@/components/ui/Sheet";
-import { ArrowLeft, ChevronDown, Check, Pencil } from "@/components/ui/icons";
+import {
+  ArrowLeft,
+  Calendar,
+  Check,
+  ChevronDown,
+  Download,
+  MoreHorizontal,
+  Pencil,
+  Trash,
+} from "@/components/ui/icons";
 import { PetaCanvas } from "@/components/peta/PetaCanvas";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { PlanningEditor } from "./PlanningEditor";
@@ -49,14 +71,15 @@ import {
 } from "./PlanningFields";
 import "./planning.css";
 
-type Tab = "dashboard" | "susun" | "peta" | "timeline" | "mingguan";
-const TABS: [Tab, string][] = [
-  ["susun", "Rencana"],
-  ["timeline", "Jadwal"],
+const TABS: [PlanningTab, string][] = [
   ["dashboard", "Ringkasan"],
-  ["peta", "Peta"],
+  ["susun", "Susun"],
   ["mingguan", "Mingguan"],
+  ["timeline", "Timeline"],
+  ["peta", "Peta"],
 ];
+
+type TabFadeState = "none" | "left" | "right" | "both";
 type Props = {
   flow: PlanningFlow;
   onSave: (plan: PlanningData) => Promise<void>;
@@ -82,13 +105,99 @@ export function PlanningView({
   storageStatus,
 }: Props) {
   const plan = flow.planning;
-  const [tab, setActiveTab] = useState<Tab>("susun");
-  function setTab(next: Tab) {
-    setActiveTab(next);
-    window.scrollTo({ top: 0 });
-  }
-  const optionsRef = useRef<HTMLDetailsElement>(null);
+  const [tab, setActiveTab] = useState<PlanningTab>(() =>
+    defaultPlanningTab(plan, readInitialMilestoneLink(plan)),
+  );
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [tabFade, setTabFade] = useState<TabFadeState>("none");
+  const menuWrapRef = useRef<HTMLDivElement>(null);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const tabsWrapRef = useRef<HTMLElement>(null);
+  const tabsScrollRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<Partial<Record<PlanningTab, HTMLButtonElement | null>>>(
+    {},
+  );
   const previousStatusRef = useRef<Map<string, TaskStatus>>(new Map());
+
+  const updateTabFade = useCallback(() => {
+    const el = tabsScrollRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    if (maxScroll <= 1) {
+      setTabFade("none");
+      return;
+    }
+    const hasLeft = el.scrollLeft > 2;
+    const hasRight = el.scrollLeft < maxScroll - 2;
+    setTabFade(
+      hasLeft && hasRight
+        ? "both"
+        : hasLeft
+          ? "left"
+          : hasRight
+            ? "right"
+            : "none",
+    );
+  }, []);
+
+  function setTab(next: PlanningTab, { focusTab = false } = {}) {
+    setActiveTab(next);
+    setMenuOpen(false);
+    if (typeof window !== "undefined") {
+      const nav = tabsWrapRef.current;
+      if (nav && window.scrollY > nav.offsetTop) {
+        window.scrollTo({ top: nav.offsetTop });
+      }
+    }
+    if (focusTab) {
+      const target = tabRefs.current[next];
+      target?.focus();
+      target?.scrollIntoView({ inline: "nearest", block: "nearest" });
+    }
+  }
+
+  function handleTabKeyDown(
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) {
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % TABS.length;
+    else if (event.key === "ArrowLeft")
+      nextIndex = (index - 1 + TABS.length) % TABS.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = TABS.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    setTab(TABS[nextIndex][0], { focusTab: true });
+  }
+
+  function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setMenuOpen(false);
+      menuBtnRef.current?.focus();
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLButtonElement>(
+        '[role="menuitem"]',
+      ) ?? [],
+    ).filter((btn) => btn.offsetParent !== null);
+    if (!items.length) return;
+    event.preventDefault();
+    const currentIndex = items.indexOf(
+      document.activeElement as HTMLButtonElement,
+    );
+    const delta = event.key === "ArrowDown" ? 1 : -1;
+    const nextIndex =
+      currentIndex === -1
+        ? 0
+        : (currentIndex + delta + items.length) % items.length;
+    items[nextIndex]?.focus();
+  }
+
   const [openMilestoneIds, setOpenMilestoneIds] = useState<Set<string>>(() => {
     const initial = new Set<string>();
     const linked = readInitialMilestoneLink(plan);
@@ -105,15 +214,48 @@ export function PlanningView({
   });
 
   useEffect(() => {
+    if (!menuOpen) return;
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLButtonElement>(
+        '[role="menuitem"]',
+      ) ?? [],
+    ).filter((btn) => btn.offsetParent !== null);
+    items[0]?.focus();
+
     const handlePointerDown = (event: PointerEvent) => {
-      const el = optionsRef.current;
-      if (el?.open && !el.contains(event.target as Node)) {
-        el.open = false;
+      if (!menuWrapRef.current?.contains(event.target as Node)) {
+        setMenuOpen(false);
       }
     };
     document.addEventListener("pointerdown", handlePointerDown);
     return () => document.removeEventListener("pointerdown", handlePointerDown);
-  }, []);
+  }, [menuOpen]);
+
+  useEffect(() => {
+    tabRefs.current[tab]?.scrollIntoView({
+      inline: "nearest",
+      block: "nearest",
+    });
+    const raf = window.requestAnimationFrame(updateTabFade);
+    return () => window.cancelAnimationFrame(raf);
+  }, [tab, updateTabFade]);
+
+  useEffect(() => {
+    const el = tabsScrollRef.current;
+    if (!el) return;
+    const raf = window.requestAnimationFrame(updateTabFade);
+    window.addEventListener("resize", updateTabFade);
+    const observer =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => updateTabFade())
+        : null;
+    observer?.observe(el);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener("resize", updateTabFade);
+      observer?.disconnect();
+    };
+  }, [updateTabFade]);
 
   function openMilestoneInEditor(milestoneId: string) {
     setSelectedId(null);
@@ -144,12 +286,23 @@ export function PlanningView({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
+  const [failedSavePlan, setFailedSavePlan] = useState<PlanningData | null>(
+    null,
+  );
   const [error, setError] = useState("");
   const [modalError, setModalError] = useState("");
   const [resetReasons, setResetReasons] = useState<Record<string, string>>({});
   const [targetDraft, setTargetDraft] = useState(plan.targetDate);
   const [isEditingTarget, setIsEditingTarget] = useState(false);
-  const stats = progress(plan.tasks);
+  const isWeddingTemplate = plan.templateId === "wedding";
+  const counts = useMemo(() => planningCounts(plan), [plan]);
+  const countdown = targetCountdown(plan.targetDate);
+  const activeScenario = useMemo(() => activeScenarioSelection(plan), [plan]);
+  const savePillState = resolveSavePillState({
+    busy,
+    saveFailed: failedSavePlan !== null,
+    storageStatus,
+  });
   const tasks = plan.tasks.filter(
     (t) =>
       (!milestoneFilter || t.milestoneIds.includes(milestoneFilter)) &&
@@ -209,6 +362,7 @@ export function PlanningView({
     setErr("");
     try {
       await onSave(reconciled.plan);
+      setFailedSavePlan(null);
       if (reconciled.resets.length > 0) {
         setResetReasons((prev) => {
           const updated = { ...prev };
@@ -220,6 +374,7 @@ export function PlanningView({
       }
       return true;
     } catch {
+      setFailedSavePlan(reconciled.plan);
       setErr(
         "Perubahan belum tersimpan. Periksa koneksi dan coba simpan lagi.",
       );
@@ -228,6 +383,9 @@ export function PlanningView({
       saving.current = false;
       setBusy(false);
     }
+  }
+  async function handleRetrySave() {
+    await save(failedSavePlan ?? plan);
   }
   async function saveTargetDate() {
     const next: PlanningData = { ...plan, targetDate: targetDraft };
@@ -291,10 +449,11 @@ export function PlanningView({
       <header className="planning-topbar">
         <div className="planning-topbar-inner">
           <div className="planning-brand">
-            <span className="t-wordmark">
+            <span className="t-wordmark planning-wordmark">
               Alur<span className="text-green">.</span>
             </span>
             <button
+              type="button"
               onClick={onBack}
               className="planning-back"
               aria-label="Kembali ke semua alur"
@@ -303,144 +462,284 @@ export function PlanningView({
               <span>Semua alur</span>
             </button>
           </div>
+          <span className="planning-topbar-spacer" aria-hidden="true" />
           <div className="planning-actions">
-            <details
-              ref={optionsRef}
-              className="planning-options"
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.currentTarget.open = false;
-                  event.currentTarget.querySelector("summary")?.focus();
-                }
-              }}
+            <span
+              className="planning-save-pill"
+              data-state={savePillState}
+              role="status"
+              aria-live="polite"
             >
-              <summary>
-                Lainnya
-                <ChevronDown width={16} height={16} />
-              </summary>
-              <div>
-                <p className="planning-menu-label">Tampilan lain</p>
-                {TABS.slice(2).map(([id, label]) => (
+              {savePillState === "saving" ? (
+                <>
+                  <span className="planning-save-dot" aria-hidden="true" />
+                  <span>Menyimpan…</span>
+                </>
+              ) : savePillState === "error" ? (
+                <>
+                  <span className="planning-save-dot" aria-hidden="true" />
+                  <span>Gagal menyimpan</span>
+                  <span aria-hidden="true">·</span>
                   <button
-                    key={id}
-                    aria-pressed={tab === id}
-                    onClick={(event) => {
-                      event.currentTarget
-                        .closest("details")
-                        ?.removeAttribute("open");
-                      setTab(id);
+                    type="button"
+                    className="planning-save-retry"
+                    disabled={busy}
+                    onClick={() => void handleRetrySave()}
+                  >
+                    Coba lagi
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Check width={13} height={13} />
+                  <span>Tersimpan</span>
+                </>
+              )}
+            </span>
+            <button
+              type="button"
+              className="planning-topbar-btn planning-only-wide"
+              onClick={onEditFlow}
+            >
+              Ubah alur
+            </button>
+            <div ref={menuWrapRef} className="planning-menu-wrap">
+              <button
+                ref={menuBtnRef}
+                type="button"
+                className="planning-icon-btn"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                aria-controls="planning-flow-menu"
+                aria-label="Lainnya"
+                onClick={() => setMenuOpen((open) => !open)}
+              >
+                <MoreHorizontal width={20} height={20} />
+              </button>
+              {menuOpen && (
+                <div
+                  ref={menuRef}
+                  id="planning-flow-menu"
+                  role="menu"
+                  aria-label="Lainnya"
+                  className="planning-menu"
+                  onKeyDown={handleMenuKeyDown}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="planning-only-narrow"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onEditFlow();
                     }}
                   >
-                    {label}
+                    <Pencil width={16} height={16} />
+                    <span>Ubah alur</span>
                   </button>
-                ))}
-                {plan.templateId === "wedding" && (
-                  <>
-                    <p className="planning-menu-label">Template pernikahan</p>
-                    {(["march", "may"] as const).map((s) => (
-                      <button
-                        key={s}
-                        disabled={busy}
-                        aria-pressed={plan.targetDate === SCENARIOS[s].targetDate}
-                        onClick={(event) => {
-                          event.currentTarget
-                            .closest("details")
-                            ?.removeAttribute("open");
-                          setModalError("");
-                          setPreviewTargetDate(SCENARIOS[s].targetDate);
-                        }}
-                      >
-                        Skenario {s === "march" ? "Maret" : "Mei"}
-                      </button>
-                    ))}
-                  </>
-                )}
-                <p className="planning-menu-label">Alur</p>
-                <button
-                  onClick={(event) => {
-                    event.currentTarget
-                      .closest("details")
-                      ?.removeAttribute("open");
-                    onEditFlow();
-                  }}
-                >
-                  Ubah alur
-                </button>
-                <button
-                  onClick={(event) => {
-                    exportJson();
-                    event.currentTarget
-                      .closest("details")
-                      ?.removeAttribute("open");
-                  }}
-                >
-                  Ekspor JSON
-                </button>
-                <button
-                  className="text-danger"
-                  onClick={(event) => {
-                    event.currentTarget
-                      .closest("details")
-                      ?.removeAttribute("open");
-                    onDeleteFlow();
-                  }}
-                >
-                  Hapus alur
-                </button>
-              </div>
-            </details>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      exportJson();
+                      setMenuOpen(false);
+                    }}
+                  >
+                    <Download width={16} height={16} />
+                    <span>Ekspor JSON</span>
+                  </button>
+                  <hr />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="planning-menu-danger"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onDeleteFlow();
+                    }}
+                  >
+                    <Trash width={16} height={16} />
+                    <span>Hapus alur</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </header>
-      <div className="planning-page-header">
+      <section
+        className="planning-page-header"
+        aria-labelledby="planning-title"
+      >
         <div className="planning-heading">
-          <div>
-            <h1>{flow.name}</h1>
-            {flow.tujuan && <p className="planning-purpose">{flow.tujuan}</p>}
-          </div>
-          <Button
-            variant="sekunder"
-            aria-label="Ubah target"
-            className="planning-target-button"
+          <h1 id="planning-title">{flow.name}</h1>
+          {flow.tujuan && <p className="planning-purpose">{flow.tujuan}</p>}
+        </div>
+        <div className="planning-meta">
+          <button
+            type="button"
+            className="planning-target-btn"
             disabled={busy}
+            aria-label={`${isWeddingTemplate ? "Tanggal pernikahan" : "Target selesai"} ${formatDate(plan.targetDate)}, ${countdown.label}. Ubah target`}
             onClick={() => {
               setTargetDraft(plan.targetDate);
               setModalError("");
               setIsEditingTarget(true);
             }}
           >
-            <span>Target {formatDate(plan.targetDate)}</span>
-            <Pencil width={14} height={14} />
-          </Button>
-        </div>
-        <div className="planning-progress-line">
-          <span>
-            <strong>
-              {stats.done}/{stats.total}
-            </strong>{" "}
-            tugas selesai
-          </span>
-          <ProgressBar
-            percent={stats.percent}
-            label="Progres keseluruhan rencana"
-          />
-        </div>
-        <nav className="planning-nav" aria-label="Tampilan planning">
-          {TABS.filter(
-            ([id]) => id === "susun" || id === "timeline" || id === tab,
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              aria-pressed={tab === id}
-              onClick={() => setTab(id)}
+            <Calendar width={20} height={20} className="planning-target-cal" />
+            <span className="planning-target-text">
+              <span className="planning-target-lbl">
+                {isWeddingTemplate ? "Tanggal pernikahan" : "Target selesai"}
+              </span>
+              <span className="planning-target-val">
+                {formatDate(plan.targetDate)}
+              </span>
+            </span>
+            <span
+              className={`planning-target-count ${countdown.overdue ? "is-overdue" : ""}`}
             >
-              {label}
-            </button>
-          ))}
-        </nav>
-      </div>
+              {countdown.label}
+              {countdown.sublabel && <small>{countdown.sublabel}</small>}
+            </span>
+            <Pencil width={16} height={16} className="planning-target-pen" />
+          </button>
+          {isWeddingTemplate && (
+            <>
+              <span className="planning-meta-sep" aria-hidden="true" />
+              <div className="planning-scenario">
+                <span
+                  className="planning-scenario-lbl"
+                  id="planning-scenario-label"
+                >
+                  Skenario
+                </span>
+                <div
+                  className="planning-seg"
+                  role="group"
+                  aria-labelledby="planning-scenario-label"
+                >
+                  {(
+                    [
+                      ["march", "Maret", SCENARIOS.march.targetDate],
+                      ["may", "Mei", SCENARIOS.may.targetDate],
+                    ] as const
+                  ).map(([id, label, date]) => {
+                    const active = activeScenario === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        disabled={busy}
+                        aria-pressed={active}
+                        onClick={() => {
+                          if (plan.targetDate === date) return;
+                          setModalError("");
+                          setPreviewTargetDate(date);
+                        }}
+                      >
+                        {active && (
+                          <Check
+                            width={14}
+                            height={14}
+                            className="planning-seg-tick"
+                          />
+                        )}
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-pressed={activeScenario === "custom"}
+                    onClick={() => {
+                      setTargetDraft(plan.targetDate);
+                      setModalError("");
+                      setIsEditingTarget(true);
+                    }}
+                  >
+                    {activeScenario === "custom" && (
+                      <Check
+                        width={14}
+                        height={14}
+                        className="planning-seg-tick"
+                      />
+                    )}
+                    <span>
+                      {activeScenario === "custom"
+                        ? `Lain: ${formatShortDate(plan.targetDate)}`
+                        : "Tanggal lain…"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+          <span className="planning-meta-sep" aria-hidden="true" />
+          <p className="planning-counts">
+            <strong>{counts.milestones}</strong> milestone ·{" "}
+            <strong>{counts.weeks}</strong> minggu ·{" "}
+            <strong>{counts.tasks}</strong> tugas
+          </p>
+          <div className="planning-progress">
+            <span className="planning-progress-pct">{counts.percent}%</span>
+            <div className="planning-progress-bar">
+              <ProgressBar
+                percent={counts.percent}
+                label="Progres keseluruhan rencana"
+              />
+            </div>
+            <span className="planning-progress-ratio">
+              {counts.done}/{counts.tasks} tugas
+            </span>
+          </div>
+        </div>
+      </section>
+      <nav
+        ref={tabsWrapRef}
+        className="planning-tabs-wrap"
+        aria-label="Tampilan rencana"
+      >
+        <div className="planning-tabs-inner">
+          <div
+            ref={tabsScrollRef}
+            className="planning-tabs-scroll"
+            data-fade={tabFade}
+            onScroll={updateTabFade}
+          >
+            <div
+              className="planning-tabs"
+              role="tablist"
+              aria-label="Tampilan rencana"
+            >
+              {TABS.map(([id, label], index) => (
+                <button
+                  key={id}
+                  ref={(el) => {
+                    tabRefs.current[id] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  id={`planning-tab-${id}`}
+                  aria-selected={tab === id}
+                  aria-controls="planning-main"
+                  tabIndex={tab === id ? 0 : -1}
+                  className="planning-tab"
+                  onClick={() => setTab(id)}
+                  onKeyDown={(event) => handleTabKeyDown(event, index)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </nav>
       <main
         id="planning-main"
+        role="tabpanel"
+        aria-labelledby={`planning-tab-${tab}`}
         tabIndex={-1}
         className={tab === "peta" ? "planning-map-main" : "planning-main"}
       >
@@ -465,14 +764,14 @@ export function PlanningView({
           <>
             <p className="planning-map-hint">
               Ketuk milestone untuk detail. Ikon di pojok simpul melipat tugas.
-              Jadwal paralel dapat dilihat di Jadwal.
+              Jadwal paralel dapat dilihat di Timeline.
             </p>
             <ErrorBoundary
               fallback={
                 <div className="planning-empty">
                   <h2>Peta belum dapat ditampilkan</h2>
-                  <p>Data tetap tersedia di Rencana.</p>
-                  <Button onClick={() => setTab("susun")}>Buka Rencana</Button>
+                  <p>Data tetap tersedia di Susun.</p>
+                  <Button onClick={() => setTab("susun")}>Buka Susun</Button>
                 </div>
               }
             >
@@ -487,8 +786,8 @@ export function PlanningView({
                   showPercent: true,
                   emptyTitle: "Belum ada milestone",
                   emptyBody:
-                    "Tambahkan milestone pertama di Rencana agar petanya tergambar di sini.",
-                  emptyCta: "Buka Rencana",
+                    "Tambahkan milestone pertama di Susun agar petanya tergambar di sini.",
+                  emptyCta: "Buka Susun",
                   hint: "Ketuk milestone untuk detail · ikon di pojok simpul untuk melipat · geser peta · cubit/gulir zoom",
                 }}
               />
@@ -1055,7 +1354,7 @@ export function PlanningView({
               className="w-full"
               onClick={() => openMilestoneInEditor(selected.id)}
             >
-              Buka Rencana
+              Lihat di Susun
             </Button>
           )
         }
