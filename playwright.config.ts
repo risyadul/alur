@@ -5,14 +5,14 @@ const BASE_URL = `http://127.0.0.1:${PORT}`;
 
 const localOnlyEnv: Record<string, string> = {};
 for (const [key, value] of Object.entries(process.env)) {
-  if (
-    value !== undefined &&
-    key !== "NEXT_PUBLIC_CONVEX_URL" &&
-    key !== "CONVEX_DEPLOYMENT"
-  ) {
+  if (value !== undefined) {
     localOnlyEnv[key] = value;
   }
 }
+// Set explicitly to empty strings so Next.js skips .env/.env.local values and
+// the harness stays strictly localStorage-only even when .env.local exists.
+localOnlyEnv.NEXT_PUBLIC_CONVEX_URL = "";
+localOnlyEnv.CONVEX_DEPLOYMENT = "";
 
 export default defineConfig({
   testDir: "./e2e",

@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+const FIXED_NOW = new Date("2026-12-06T07:00:00+07:00");
+
 export async function clearLocalAlur(page: Page) {
   await page.goto("/", { waitUntil: "networkidle" });
   await page.evaluate(() => {
@@ -9,13 +11,21 @@ export async function clearLocalAlur(page: Page) {
 }
 
 test.describe("Planning localStorage harness", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.clock.setFixedTime(FIXED_NOW);
+  });
+
   test("runs in localStorage-only mode without Convex or console errors", async ({
     page,
   }) => {
     const errors: string[] = [];
+    const convexRequests: string[] = [];
     page.on("pageerror", (err) => errors.push(err.message));
     page.on("console", (msg) => {
       if (msg.type() === "error") errors.push(msg.text());
+    });
+    page.on("request", (req) => {
+      if (req.url().includes("convex.cloud")) convexRequests.push(req.url());
     });
 
     await clearLocalAlur(page);
@@ -35,6 +45,7 @@ test.describe("Planning localStorage harness", () => {
       window.localStorage.getItem("alurflow:data"),
     );
     expect(stored).toContain("Uji Lokal");
+    expect(convexRequests).toEqual([]);
     expect(errors).toEqual([]);
   });
 
