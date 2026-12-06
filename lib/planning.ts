@@ -171,6 +171,9 @@ export function mondayOf(date: string): string {
   return addDays(date, -((weekday + 6) % 7));
 }
 
+export const CYCLE_DEPENDENCY_ERROR =
+  "Dependensi melingkar tidak diperbolehkan.";
+
 /** Shared by local persistence, editor, and Convex: reject invalid graphs atomically. */
 export function validatePlanning(plan: PlanningData): string | null {
   if (plan.schemaVersion !== 1) return "Versi planning tidak didukung.";
@@ -246,7 +249,7 @@ export function validatePlanning(plan: PlanningData): string | null {
     return false;
   }
   if (plan.tasks.some((t) => cyclic(t.id)))
-    return "Dependensi melingkar tidak diperbolehkan.";
+    return CYCLE_DEPENDENCY_ERROR;
   return null;
 }
 
@@ -672,6 +675,302 @@ export function normalizeTaskForSave(task: PlanningTask): PlanningTask {
   else delete next.notes;
   if (!next.startDate) delete next.startDate;
   return next;
+}
+
+export function normalizeCriteriaList(items: readonly string[]): string[] {
+  return items.map((item) => item.trim()).filter((item) => item.length > 0);
+}
+
+export function normalizeMilestoneForSave(
+  milestone: PlanningMilestone,
+): PlanningMilestone {
+  const next: PlanningMilestone = {
+    ...milestone,
+    name: milestone.name.trim(),
+    definitionOfDone: normalizeCriteriaList(milestone.definitionOfDone),
+  };
+  const description = milestone.description?.trim();
+  if (description) next.description = description;
+  else delete next.description;
+  return next;
+}
+
+export function defaultMilestoneDateRange(
+  targetDate: string,
+  referenceDate: string = todayDate(),
+): { startDate: string; endDate: string } {
+  return {
+    startDate: referenceDate <= targetDate ? referenceDate : targetDate,
+    endDate: targetDate,
+  };
+}
+
+export function extractAssigneeNames(plan: PlanningData): string[] {
+  const names = new Set<string>();
+  for (const task of plan.tasks) {
+    const trimmed = task.assignee?.trim();
+    if (trimmed) names.add(trimmed);
+  }
+  return Array.from(names).sort((a, b) => a.localeCompare(b, "id"));
+}
+
+export type SavePlanningFailureReason = "busy" | "validation" | "error";
+
+export type SavePlanningResult =
+  | { ok: true }
+  | { ok: false; reason: SavePlanningFailureReason; message: string };
+
+export const SAVE_BUSY_MESSAGE =
+  "Penyimpanan lain sedang berlangsung. Tunggu sebentar lalu coba lagi.";
+export const SAVE_CONNECTION_ERROR_MESSAGE =
+  "Perubahan belum tersimpan. Periksa koneksi dan coba simpan lagi.";
+export const DELETE_CONNECTION_ERROR_MESSAGE =
+  "Penghapusan belum tersimpan. Periksa koneksi dan coba lagi.";
+
+export function resolveDeleteFailureMessage(
+  result: Extract<SavePlanningResult, { ok: false }>,
+): string {
+  return result.reason === "error"
+    ? DELETE_CONNECTION_ERROR_MESSAGE
+    : result.message;
+}
+
+export type PreparePlanningSaveResult =
+  | { ok: true; plan: PlanningData; resets: ApprovalResetEvent[] }
+  | Extract<SavePlanningResult, { ok: false }>;
+
+export function preparePlanningSave(
+  currentPlan: PlanningData,
+  nextPlan: PlanningData,
+  isSaving: boolean,
+): PreparePlanningSaveResult {
+  if (isSaving) {
+    return { ok: false, reason: "busy", message: SAVE_BUSY_MESSAGE };
+  }
+  const reconciled = reconcileMilestoneApprovals(currentPlan, nextPlan);
+  const validation = validatePlanning(reconciled.plan);
+  if (validation) {
+    return { ok: false, reason: "validation", message: validation };
+  }
+  return { ok: true, plan: reconciled.plan, resets: reconciled.resets };
+}
+
+/**
+ * Check whether adding `candidateId` as a dependency of `draft` would introduce
+ * a cycle, reusing `validatePlanning`, and return a plain Indonesian explanation.
+ */
+export function dependencyCycleReason(
+  plan: PlanningData,
+  draft: PlanningTask,
+  candidateId: string,
+): string | null {
+  if (candidateId === draft.id) {
+    return "Tugas tidak bisa menunggu dirinya sendiri.";
+  }
+  const candidate = plan.tasks.find((t) => t.id === candidateId);
+  if (!candidate) return null;
+
+  const validMilestoneIds = new Set(plan.milestones.map((m) => m.id));
+  const fallbackMilestone = plan.milestones[0]?.id;
+  if (!fallbackMilestone) return null;
+
+  const taskIds = new Set(plan.tasks.map((t) => t.id));
+  taskIds.add(draft.id);
+
+  const sanitizedMilestoneIds = draft.milestoneIds.filter((id) =>
+    validMilestoneIds.has(id),
+  );
+  const dueDate = isCalendarDate(draft.dueDate)
+    ? draft.dueDate
+    : plan.targetDate;
+  const startDate =
+    draft.startDate &&
+    isCalendarDate(draft.startDate) &&
+    draft.startDate <= dueDate
+      ? draft.startDate
+      : undefined;
+
+  const nextDeps = Array.from(
+    new Set([
+      ...draft.dependencies.filter((id) => taskIds.has(id) && id !== draft.id),
+      candidateId,
+    ]),
+  );
+
+  const sanitizedDraft: PlanningTask = {
+    id: draft.id,
+    title: draft.title.trim() || "Tugas",
+    milestoneIds: sanitizedMilestoneIds.length
+      ? sanitizedMilestoneIds
+      : [fallbackMilestone],
+    priority: draft.priority === "P0" ? "P0" : "P1",
+    status:
+      draft.status === "todo" ||
+      draft.status === "in_progress" ||
+      draft.status === "done"
+        ? draft.status
+        : "todo",
+    ...(startDate ? { startDate } : {}),
+    dueDate,
+    dependencies: nextDeps,
+  };
+
+  const hypotheticalTasks = plan.tasks.some((t) => t.id === draft.id)
+    ? plan.tasks.map((t) => (t.id === draft.id ? sanitizedDraft : t))
+    : [...plan.tasks, sanitizedDraft];
+
+  const validation = validatePlanning({
+    ...plan,
+    tasks: hypotheticalTasks,
+  });
+
+  if (validation !== CYCLE_DEPENDENCY_ERROR) {
+    return null;
+  }
+
+  const taskLabel = draft.title.trim() || "tugas ini";
+  if (candidate.dependencies.includes(draft.id)) {
+    return `Tidak bisa dipilih: “${candidate.title}” sudah menunggu “${taskLabel}”, jadi akan membuat ketergantungan melingkar.`;
+  }
+
+  // Find a linking task along the path candidate -> ... -> draft for a clearer explanation.
+  const byId = new Map(hypotheticalTasks.map((t) => [t.id, t]));
+  const queue: Array<{ id: string; via: string | null }> = candidate.dependencies
+    .filter((id) => id !== draft.id)
+    .map((id) => ({ id, via: id }));
+  const visited = new Set<string>([candidate.id]);
+  let viaTitle: string | null = null;
+  while (queue.length > 0) {
+    const step = queue.shift()!;
+    if (visited.has(step.id)) continue;
+    visited.add(step.id);
+    const node = byId.get(step.id);
+    if (!node) continue;
+    if (node.dependencies.includes(draft.id)) {
+      viaTitle = byId.get(step.via ?? step.id)?.title ?? node.title;
+      break;
+    }
+    for (const depId of node.dependencies) {
+      if (!visited.has(depId)) {
+        queue.push({ id: depId, via: step.via });
+      }
+    }
+  }
+
+  if (viaTitle) {
+    return `Tidak bisa dipilih: “${candidate.title}” sudah menunggu “${taskLabel}” lewat “${viaTitle}”, jadi akan membuat ketergantungan melingkar.`;
+  }
+  return `Tidak bisa dipilih: “${candidate.title}” sudah menunggu “${taskLabel}” secara berantai, jadi akan membuat ketergantungan melingkar.`;
+}
+
+export interface DependencyCandidate {
+  task: PlanningTask;
+  selected: boolean;
+  disabled: boolean;
+  cycleReason: string | null;
+  dueText: string;
+  statusLabel: string;
+  assignee: string;
+}
+
+export interface DependencyGroup {
+  milestoneId: string;
+  milestoneNumber: string;
+  milestoneName: string;
+  candidates: DependencyCandidate[];
+}
+
+export interface DependencyGroupsResult {
+  totalCandidates: number;
+  matchedCount: number;
+  groups: DependencyGroup[];
+}
+
+/**
+ * Group candidate dependency tasks by their primary milestone, filter by search
+ * query, sort by due date (then title), and evaluate cycle reasons per candidate.
+ */
+export function buildDependencyGroups(
+  plan: PlanningData,
+  draft: PlanningTask,
+  query: string,
+  referenceDate: string = todayDate(),
+): DependencyGroupsResult {
+  const otherTasks = plan.tasks.filter((t) => t.id !== draft.id);
+  const totalCandidates = otherTasks.length;
+  const q = query.trim().toLowerCase();
+  const refYear = referenceDate.slice(0, 4);
+
+  const milestoneIndexById = new Map(
+    plan.milestones.map((m, idx) => [m.id, idx]),
+  );
+
+  // Assign each task to its primary (first existing) milestone so options are never duplicated.
+  const buckets = new Map<string, PlanningTask[]>();
+  for (const task of otherTasks) {
+    const primaryMilestoneId =
+      task.milestoneIds.find((id) => milestoneIndexById.has(id)) ??
+      plan.milestones[0]?.id;
+    if (!primaryMilestoneId) continue;
+    const list = buckets.get(primaryMilestoneId);
+    if (list) list.push(task);
+    else buckets.set(primaryMilestoneId, [task]);
+  }
+
+  const groups: DependencyGroup[] = [];
+  let matchedCount = 0;
+
+  plan.milestones.forEach((milestone, idx) => {
+    const tasksInMilestone = buckets.get(milestone.id);
+    if (!tasksInMilestone?.length) return;
+
+    const matching = tasksInMilestone
+      .filter((t) => {
+        if (!q) return true;
+        return (
+          t.title.toLowerCase().includes(q) ||
+          milestone.name.toLowerCase().includes(q) ||
+          (t.assignee?.toLowerCase().includes(q) ?? false)
+        );
+      })
+      .sort(
+        (a, b) =>
+          a.dueDate.localeCompare(b.dueDate) ||
+          a.title.localeCompare(b.title, "id"),
+      );
+
+    if (!matching.length) return;
+
+    const candidates: DependencyCandidate[] = matching.map((task) => {
+      const selected = draft.dependencies.includes(task.id);
+      const cycleReason = selected
+        ? null
+        : dependencyCycleReason(plan, draft, task.id);
+      const dueText =
+        task.dueDate.slice(0, 4) === refYear
+          ? formatShortDate(task.dueDate)
+          : formatDate(task.dueDate);
+      return {
+        task,
+        selected,
+        disabled: cycleReason !== null,
+        cycleReason,
+        dueText,
+        statusLabel: TASK_STATUS_LABELS[task.status],
+        assignee: task.assignee?.trim() ?? "",
+      };
+    });
+
+    matchedCount += candidates.length;
+    groups.push({
+      milestoneId: milestone.id,
+      milestoneNumber: String(idx + 1).padStart(2, "0"),
+      milestoneName: milestone.name,
+      candidates,
+    });
+  });
+
+  return { totalCandidates, matchedCount, groups };
 }
 
 export type TaskMergeField =

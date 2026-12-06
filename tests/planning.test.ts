@@ -4,9 +4,13 @@ import {
   addDays,
   applyTargetDateChange,
   blockedBy,
+  buildDependencyGroups,
   buildTaskChips,
   canApproveMilestone,
+  defaultMilestoneDateRange,
   defaultPlanningTab,
+  dependencyCycleReason,
+  extractAssigneeNames,
   formatDateRange,
   formatShortDate,
   formatTaskDue,
@@ -19,18 +23,25 @@ import {
   milestoneStatus,
   milestoneStatusKey,
   msUntilNextLocalMidnight,
+  normalizeCriteriaList,
+  normalizeMilestoneForSave,
   normalizeTaskForSave,
   parseMilestoneLink,
   partitionTaskDependencies,
   planningCounts,
   planningStages,
+  preparePlanningSave,
   progress,
   rebaseTaskDraft,
   reconcileMilestoneApprovals,
   removeMilestone,
   removeTask,
+  resolveDeleteFailureMessage,
   resolveRetryPlan,
   resolveSavePillState,
+  SAVE_BUSY_MESSAGE,
+  SAVE_CONNECTION_ERROR_MESSAGE,
+  DELETE_CONNECTION_ERROR_MESSAGE,
   saveFooterStatus,
   setTaskStatus,
   subscribeTodayDate,
@@ -1245,6 +1256,397 @@ describe("planning header and navigation helpers", () => {
       expect(rebased.completedAt).toBe(latestAfterRemote.completedAt);
       expect(rebased.notes).toBe("Catatan panjang yang tidak boleh hilang");
       expect(rebased.assignee).toBe("Nadia");
+    });
+  });
+
+  describe("complete forms & dependency picker helpers (issue #4)", () => {
+    it("detects direct and transitive dependency cycles via validatePlanning with Indonesian reasons", () => {
+      const plan = {
+        schemaVersion: 1 as const,
+        targetDate: "2027-05-22",
+        milestones: [
+          {
+            id: "M1",
+            name: "Persiapan awal",
+            startDate: "2026-11-09",
+            endDate: "2026-12-27",
+            definitionOfDone: ["Siap"],
+          },
+          {
+            id: "M2",
+            name: "Persiapan acara",
+            startDate: "2026-11-09",
+            endDate: "2027-02-28",
+            definitionOfDone: ["Tanggal disepakati"],
+          },
+        ],
+        tasks: [
+          {
+            id: "t1",
+            title: "Pertemuan keluarga",
+            milestoneIds: ["M1"],
+            priority: "P0" as const,
+            status: "done" as const,
+            dueDate: "2026-11-29",
+            dependencies: [],
+            assignee: "Ayah Fikri",
+          },
+          {
+            id: "t2",
+            title: "Pemeriksaan kesehatan",
+            milestoneIds: ["M1"],
+            priority: "P1" as const,
+            status: "in_progress" as const,
+            dueDate: "2026-12-06",
+            dependencies: ["t1"],
+            assignee: "Nadia",
+          },
+          {
+            id: "t3",
+            title: "Tinjau kesiapan keluarga",
+            milestoneIds: ["M1"],
+            priority: "P0" as const,
+            status: "todo" as const,
+            dueDate: "2026-12-27",
+            dependencies: ["t2"],
+            assignee: "Berdua",
+          },
+          {
+            id: "t4",
+            title: "Riset gedung",
+            milestoneIds: ["M2"],
+            priority: "P1" as const,
+            status: "todo" as const,
+            dueDate: "2026-12-20",
+            dependencies: [],
+            assignee: "Fikri",
+          },
+        ],
+      };
+
+      const t1 = plan.tasks[0];
+      const t2 = plan.tasks[1];
+
+      // Direct reverse cycle: t2 waits on t1 -> t1 cannot wait on t2
+      const directReason = dependencyCycleReason(plan, t1, "t2");
+      expect(directReason).toBeTruthy();
+      expect(directReason).toMatch(/Pemeriksaan kesehatan/);
+      expect(directReason).toMatch(/Pertemuan keluarga/);
+      expect(directReason).toMatch(/ketergantungan melingkar/i);
+
+      // Transitive cycle: t3 -> t2 -> t1 -> t1 cannot wait on t3
+      const transitiveReason = dependencyCycleReason(plan, t1, "t3");
+      expect(transitiveReason).toBeTruthy();
+      expect(transitiveReason).toMatch(/Tinjau kesiapan keluarga/);
+      expect(transitiveReason).toMatch(/ketergantungan melingkar/i);
+
+      // Independent task t4 is valid for t1 and t2
+      expect(dependencyCycleReason(plan, t1, "t4")).toBeNull();
+      expect(dependencyCycleReason(plan, t2, "t4")).toBeNull();
+
+      // Even if draft currently has blank title or empty milestoneIds, cycle check still runs cleanly
+      const incompleteDraft = { ...t1, title: "   ", milestoneIds: [] };
+      const reasonWithBlankDraft = dependencyCycleReason(
+        plan,
+        incompleteDraft,
+        "t2",
+      );
+      expect(reasonWithBlankDraft).toMatch(/tugas ini/);
+      expect(reasonWithBlankDraft).toMatch(/ketergantungan melingkar/i);
+
+      // Brand-new task cannot create a cycle with any existing task
+      const brandNew = {
+        id: "new-task",
+        title: "Tugas baru",
+        milestoneIds: ["M1"],
+        priority: "P1" as const,
+        status: "todo" as const,
+        dueDate: "2026-12-27",
+        dependencies: [],
+      };
+      expect(dependencyCycleReason(plan, brandNew, "t1")).toBeNull();
+      expect(dependencyCycleReason(plan, brandNew, "t3")).toBeNull();
+    });
+
+    it("groups dependency candidates by milestone, filters by search, and separates totalCandidates from matchedCount (bug 10)", () => {
+      const plan = {
+        schemaVersion: 1 as const,
+        targetDate: "2027-05-22",
+        milestones: [
+          {
+            id: "M1",
+            name: "Persiapan awal",
+            startDate: "2026-11-09",
+            endDate: "2026-12-27",
+            definitionOfDone: ["Siap"],
+          },
+          {
+            id: "M2",
+            name: "Persiapan acara",
+            startDate: "2026-11-09",
+            endDate: "2027-02-28",
+            definitionOfDone: ["Tanggal disepakati"],
+          },
+        ],
+        tasks: [
+          {
+            id: "t1",
+            title: "Pertemuan keluarga",
+            milestoneIds: ["M1"],
+            priority: "P0" as const,
+            status: "done" as const,
+            dueDate: "2026-11-29",
+            dependencies: [],
+            assignee: "Ayah Fikri",
+          },
+          {
+            id: "t2",
+            title: "Pemeriksaan kesehatan",
+            milestoneIds: ["M1", "M2"],
+            priority: "P1" as const,
+            status: "in_progress" as const,
+            dueDate: "2026-12-06",
+            dependencies: ["t1"],
+            assignee: "Nadia",
+          },
+          {
+            id: "t3",
+            title: "Tinjau kesiapan keluarga",
+            milestoneIds: ["M1"],
+            priority: "P0" as const,
+            status: "todo" as const,
+            dueDate: "2026-12-27",
+            dependencies: ["t2"],
+            assignee: "Berdua",
+          },
+          {
+            id: "t4",
+            title: "Riset gedung",
+            milestoneIds: ["M2"],
+            priority: "P1" as const,
+            status: "todo" as const,
+            dueDate: "2027-01-15",
+            dependencies: [],
+            assignee: "Fikri",
+          },
+        ],
+      };
+
+      const res = buildDependencyGroups(plan, plan.tasks[1], "", "2026-12-06");
+      expect(res.totalCandidates).toBe(3);
+      expect(res.matchedCount).toBe(3);
+      expect(res.groups.map((g) => g.milestoneId)).toEqual(["M1", "M2"]);
+      expect(res.groups[0].milestoneNumber).toBe("01");
+      expect(res.groups[0].candidates.map((c) => c.task.id)).toEqual([
+        "t1",
+        "t3",
+      ]);
+      // t1 is selected and enabled
+      expect(res.groups[0].candidates[0].selected).toBe(true);
+      expect(res.groups[0].candidates[0].disabled).toBe(false);
+      expect(res.groups[0].candidates[0].statusLabel).toBe("Selesai");
+      // t3 depends on t2, so selecting t3 for t2 is disabled with cycle reason
+      expect(res.groups[0].candidates[1].disabled).toBe(true);
+      expect(res.groups[0].candidates[1].cycleReason).toMatch(
+        /ketergantungan melingkar/i,
+      );
+      // t4 is in M2 and due in 2027 so year is included
+      expect(res.groups[1].candidates[0].dueText).toContain("2027");
+      expect(res.groups[1].candidates[0].statusLabel).toBe("Belum dimulai");
+
+      // Search filters candidates cleanly
+      const filtered = buildDependencyGroups(
+        plan,
+        plan.tasks[1],
+        "gedung",
+        "2026-12-06",
+      );
+      expect(filtered.totalCandidates).toBe(3);
+      expect(filtered.matchedCount).toBe(1);
+      expect(filtered.groups.map((g) => g.milestoneId)).toEqual(["M2"]);
+
+      const noMatch = buildDependencyGroups(
+        plan,
+        plan.tasks[1],
+        "tidak ada",
+        "2026-12-06",
+      );
+      expect(noMatch.totalCandidates).toBe(3);
+      expect(noMatch.matchedCount).toBe(0);
+      expect(noMatch.groups).toEqual([]);
+
+      // Regression for Finding 10: plan with 1 existing task
+      const singleTaskPlan = {
+        ...plan,
+        tasks: [plan.tasks[0]],
+      };
+      const addingNew = buildDependencyGroups(
+        singleTaskPlan,
+        {
+          id: "brand-new",
+          title: "",
+          milestoneIds: ["M1"],
+          priority: "P1",
+          status: "todo",
+          dueDate: "2026-12-27",
+          dependencies: [],
+        },
+        "",
+        "2026-12-06",
+      );
+      expect(addingNew.totalCandidates).toBe(1);
+      expect(addingNew.matchedCount).toBe(1);
+
+      const editingOnly = buildDependencyGroups(
+        singleTaskPlan,
+        singleTaskPlan.tasks[0],
+        "",
+        "2026-12-06",
+      );
+      expect(editingOnly.totalCandidates).toBe(0);
+      expect(editingOnly.matchedCount).toBe(0);
+    });
+
+    it("extracts unique sorted assignee names for quick picks", () => {
+      const plan = createWeddingPlanning("may");
+      plan.tasks[0].assignee = "  Nadia  ";
+      plan.tasks[1].assignee = "Fikri";
+      plan.tasks[2].assignee = "Nadia";
+      plan.tasks[3].assignee = "   ";
+      plan.tasks[4].assignee = "Berdua";
+      expect(extractAssigneeNames(plan)).toEqual(["Berdua", "Fikri", "Nadia"]);
+    });
+
+    it("normalises criteria list without saving empty rows and preserves schemaVersion 1 + approval reset", () => {
+      expect(
+        normalizeCriteriaList([
+          "  Dokumen lengkap  ",
+          "",
+          "   ",
+          "Vendor dikonfirmasi",
+        ]),
+      ).toEqual(["Dokumen lengkap", "Vendor dikonfirmasi"]);
+      expect(normalizeCriteriaList(["", "   "])).toEqual([]);
+
+      const normalized = normalizeMilestoneForSave({
+        id: "M1",
+        name: "  Persiapan awal  ",
+        description: "   ",
+        startDate: "2026-12-06",
+        endDate: "2027-05-22",
+        definitionOfDone: [" Kriteria satu ", "", "Kriteria dua"],
+      });
+      expect(normalized.name).toBe("Persiapan awal");
+      expect(normalized.description).toBeUndefined();
+      expect(normalized.definitionOfDone).toEqual([
+        "Kriteria satu",
+        "Kriteria dua",
+      ]);
+
+      // Editing criteria on an approved milestone triggers Kriteria selesai reset
+      const approvedPlan = {
+        schemaVersion: 1 as const,
+        targetDate: "2027-05-22",
+        milestones: [
+          {
+            id: "M1",
+            name: "Tahap 1",
+            startDate: "2026-12-06",
+            endDate: "2027-05-22",
+            definitionOfDone: ["Kriteria lama"],
+            manuallyApproved: true,
+          },
+        ],
+        tasks: [
+          {
+            id: "t1",
+            title: "Tugas selesai",
+            milestoneIds: ["M1"],
+            priority: "P1" as const,
+            status: "done" as const,
+            dueDate: "2026-12-20",
+            dependencies: [],
+          },
+        ],
+      };
+      const editedMilestone = normalizeMilestoneForSave({
+        ...approvedPlan.milestones[0],
+        definitionOfDone: ["Kriteria lama", "   ", "Kriteria tambahan"],
+      });
+      const nextPlan = {
+        ...approvedPlan,
+        milestones: [editedMilestone],
+      };
+      expect(isPlanningData(nextPlan)).toBe(true);
+      const reconciled = reconcileMilestoneApprovals(approvedPlan, nextPlan);
+      expect(reconciled.plan.milestones[0].manuallyApproved).toBe(false);
+      expect(reconciled.resets).toHaveLength(1);
+      expect(reconciled.resets[0].reason).toMatch(/Kriteria selesai diubah/i);
+    });
+
+    it("computes default milestone range as today to target and clamps when target is in the past", () => {
+      expect(defaultMilestoneDateRange("2027-05-22", "2026-12-06")).toEqual({
+        startDate: "2026-12-06",
+        endDate: "2027-05-22",
+      });
+      expect(defaultMilestoneDateRange("2026-12-06", "2026-12-06")).toEqual({
+        startDate: "2026-12-06",
+        endDate: "2026-12-06",
+      });
+      expect(defaultMilestoneDateRange("2026-11-01", "2026-12-06")).toEqual({
+        startDate: "2026-11-01",
+        endDate: "2026-11-01",
+      });
+    });
+
+    it("preserves distinct save/delete failure messages instead of defaulting to connection error (bug 12)", () => {
+      const plan = createWeddingPlanning("may");
+
+      // Concurrent save returns reason: "busy" with non-connection message
+      const busyResult = preparePlanningSave(plan, plan, true);
+      expect(busyResult).toEqual({
+        ok: false,
+        reason: "busy",
+        message: SAVE_BUSY_MESSAGE,
+      });
+
+      // Invalid plan after reconcile returns reason: "validation" with exact validation reason
+      const invalidNext = {
+        ...plan,
+        tasks: plan.tasks.map((t, i) => (i === 0 ? { ...t, title: "   " } : t)),
+      };
+      const validationResult = preparePlanningSave(plan, invalidNext, false);
+      expect(validationResult).toEqual({
+        ok: false,
+        reason: "validation",
+        message: "Judul tugas wajib diisi.",
+      });
+
+      // Valid plan passes with reconciled resets
+      const okResult = preparePlanningSave(plan, plan, false);
+      expect(okResult.ok).toBe(true);
+
+      expect(
+        resolveDeleteFailureMessage({
+          ok: false,
+          reason: "busy",
+          message: SAVE_BUSY_MESSAGE,
+        }),
+      ).toBe(SAVE_BUSY_MESSAGE);
+      expect(
+        resolveDeleteFailureMessage({
+          ok: false,
+          reason: "validation",
+          message: "Rentang tanggal tugas tidak valid.",
+        }),
+      ).toBe("Rentang tanggal tugas tidak valid.");
+      expect(
+        resolveDeleteFailureMessage({
+          ok: false,
+          reason: "error",
+          message: SAVE_CONNECTION_ERROR_MESSAGE,
+        }),
+      ).toBe(DELETE_CONNECTION_ERROR_MESSAGE);
     });
   });
 });
