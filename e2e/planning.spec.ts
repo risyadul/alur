@@ -369,7 +369,17 @@ test.describe("Planning localStorage harness", () => {
       await page.getByRole("tab", { name: "Peta", exact: true }).click();
       const lipatBtn = page.getByRole("button", { name: "Lipat semua" });
       await expect(lipatBtn).toBeVisible();
-      await page.waitForTimeout(350);
+      const m1Node = page.locator('[data-measure-key="s:M1"]');
+      await expect(m1Node).toBeVisible();
+      // Deterministically wait for Peta initial camera framing & DOM measurement to settle
+      await expect
+        .poll(async () => {
+          const lb = await lipatBtn.boundingBox();
+          const mb = await m1Node.boundingBox();
+          if (!lb || !mb) return false;
+          return mb.y >= lb.y + lb.height;
+        })
+        .toBe(true);
 
       // No Standard-flow copy ("tahap", "isi") in Planning Peta
       const petaText = await page.locator("#planning-main").innerText();
@@ -380,7 +390,6 @@ test.describe("Planning localStorage harness", () => {
       await expect(page.getByText(/0\/10 tugas · 0%/)).toBeVisible();
 
       // Lipat semua must NOT overlap Milestone 1
-      const m1Node = page.locator('[data-measure-key="s:M1"]');
       const lipatBox = await lipatBtn.boundingBox();
       const m1Box = await m1Node.boundingBox();
       expect(lipatBox).not.toBeNull();
@@ -513,7 +522,7 @@ test.describe("Planning localStorage harness", () => {
     await taskDialog.getByRole("button", { name: "Simpan" }).click();
     await expect(taskDialog).toBeHidden();
 
-    const firstTaskRow = page.locator(".planning-editor-task").first();
+    const firstTaskRow = page.locator("[data-task-row]").first();
     await expect(firstTaskRow).toContainText("Berjalan");
     const firstCheckbox = firstTaskRow.locator('input[type="checkbox"]');
     await firstCheckbox.check();
@@ -1289,13 +1298,24 @@ test.describe("Planning localStorage harness", () => {
                   completedAt: "2026-12-06",
                 },
                 {
+                  id: "t-m1-inprog",
+                  title: "Atur konsultasi kesehatan",
+                  milestoneIds: ["M1"],
+                  priority: "P1",
+                  status: "in_progress",
+                  startDate: "2026-12-10",
+                  dueDate: "2026-12-20",
+                  dependencies: ["t-done"],
+                  assignee: "Ayah Fikri",
+                },
+                {
                   id: "t-m4-todo",
                   title: "Verifikasi dokumen akad",
                   milestoneIds: ["M4"],
                   priority: "P0",
                   status: "todo",
                   dueDate: "2027-04-20",
-                  dependencies: ["t-late-waiting"],
+                  dependencies: ["t-late-waiting", "t-m3-done"],
                   assignee: "Fikri",
                 },
               ],
@@ -1313,6 +1333,8 @@ test.describe("Planning localStorage harness", () => {
     const AMBER_SOFT = "rgb(244, 231, 203)";
     const AMBER_INK = "rgb(111, 74, 15)";
     const AMBER_RULE = "rgb(180, 123, 34)";
+    const GREEN_SOFT = "rgb(215, 230, 221)";
+    const GREEN = "rgb(42, 106, 85)";
     const DANGER = "rgb(180, 85, 47)";
 
     async function assertSharedMilestoneHeaders(variant: string) {
@@ -1321,7 +1343,7 @@ test.describe("Planning localStorage harness", () => {
       await expect(headers.nth(0)).toContainText("01");
       await expect(headers.nth(0)).toContainText("Persiapan awal");
       await expect(headers.nth(0)).toContainText("Berjalan");
-      await expect(headers.nth(0)).toContainText("1/3 tugas");
+      await expect(headers.nth(0)).toContainText("1/4 tugas");
       await expect(headers.nth(0).locator("[data-milestone-progress-bar]")).toBeVisible();
 
       await expect(headers.nth(1)).toContainText("02");
@@ -1382,7 +1404,7 @@ test.describe("Planning localStorage harness", () => {
     expect(ringkasanLateStyle.shadow).toContain(AMBER_RULE);
     expect(ringkasanLateStyle.dueColor).toBe(AMBER_INK);
 
-    // Long Hasil text is truncated visually while preserving full text in title attribute
+    // Long Hasil text is truncated visually, has hover title, and expands inline via keyboard/tap with aria-expanded
     const ringkasanUnassignedRow = page.locator(
       '[data-task-row][data-task-id="t-late-unassigned"]',
     );
@@ -1391,6 +1413,10 @@ test.describe("Planning localStorage harness", () => {
       "title",
       "Daftar lengkap seluruh peserta pertemuan keluarga inti maupun keluarga besar beserta catatan kebutuhan khususnya",
     );
+    await expect(outputEl).toHaveAttribute("aria-expanded", "false");
+    const outputBox = await outputEl.boundingBox();
+    expect(outputBox).not.toBeNull();
+    expect(outputBox!.height).toBeGreaterThanOrEqual(44);
     const outputStyle = await outputEl.evaluate((el) => {
       const cs = getComputedStyle(el);
       return {
@@ -1404,6 +1430,17 @@ test.describe("Planning localStorage harness", () => {
       textOverflow: "ellipsis",
       whiteSpace: "nowrap",
     });
+    // Keyboard Enter expands inline; clicking collapses back
+    await outputEl.focus();
+    await expect(outputEl).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(outputEl).toHaveAttribute("aria-expanded", "true");
+    const expandedWhiteSpace = await outputEl.evaluate(
+      (el) => getComputedStyle(el).whiteSpace,
+    );
+    expect(expandedWhiteSpace).toBe("normal");
+    await outputEl.click();
+    await expect(outputEl).toHaveAttribute("aria-expanded", "false");
 
     // Ghost "+ Penanggung jawab" chip is keyboard reachable, >=44px tall, and opens & focuses Penanggung jawab
     const ghostBtn = ringkasanUnassignedRow.getByRole("button", {
@@ -1430,15 +1467,23 @@ test.describe("Planning localStorage harness", () => {
     await taskDialog.getByRole("button", { name: "Batal" }).click();
     await expect(taskDialog).toBeHidden();
 
-    // Milestone detail sheet (opened from Ringkasan roadmap) also uses shared header & TaskRow
+    // Milestone detail sheet (opened from Ringkasan roadmap) uses shared header & TaskRow without duplicating milestone name
     await page
       .locator('[data-milestone-header="roadmap"][data-milestone-id="M1"]')
       .click();
-    const detailDialog = page.getByRole("dialog", { name: "Persiapan awal" });
+    const detailDialog = page.getByRole("dialog", { name: "01 Persiapan awal" });
     await expect(detailDialog).toBeVisible();
     await expect(
       detailDialog.locator('[data-milestone-header="detail"]'),
     ).toBeVisible();
+    await expect(
+      detailDialog.locator('[data-milestone-header="detail"] .planning-ms-name'),
+    ).toHaveCount(0);
+    const detailTitleOccurrences = await detailDialog.evaluate((el) => {
+      const matches = (el.textContent ?? "").match(/Persiapan awal/g);
+      return matches ? matches.length : 0;
+    });
+    expect(detailTitleOccurrences).toBe(1);
     const detailWaitingRow = detailDialog.locator(
       '[data-task-row][data-task-id="t-late-waiting"]',
     );
@@ -1535,7 +1580,7 @@ test.describe("Planning localStorage harness", () => {
       ),
     ).toContainText("Ayah Nadia");
 
-    // 4. TIMELINE: shared milestone headers + late attention style on late task rows
+    // 4. TIMELINE: shared milestone headers, late attention style, completed dependencies kept visible, and Berjalan bar distinct from amber
     await page.getByRole("tab", { name: "Timeline" }).click();
     await assertSharedMilestoneHeaders("timeline");
     await page.getByLabel("Tampilkan tugas").check();
@@ -1552,20 +1597,53 @@ test.describe("Planning localStorage harness", () => {
         shadow: getComputedStyle(label).boxShadow,
         dueColor: getComputedStyle(due).color,
         barBg: getComputedStyle(bar).backgroundColor,
+        barBorder: getComputedStyle(bar).borderTopColor,
       };
     });
     expect(tlLateStyle.bg).toBe(AMBER_SOFT);
     expect(tlLateStyle.shadow).toContain(AMBER_RULE);
     expect(tlLateStyle.dueColor).toBe(AMBER_INK);
     expect(tlLateStyle.barBg).toBe(AMBER_SOFT);
+    expect(tlLateStyle.barBorder).toBe(AMBER_RULE);
 
-    // 5. PETA: late item & desc nodes use the same amber attention style
+    // Completed dependencies remain visible (marked done visually) alongside incomplete blockers, and non-late Berjalan bar is green (distinct from amber)
+    const tlMixedDepRow = page.locator('[data-timeline-task-id="t-m4-todo"]');
+    await expect(
+      tlMixedDepRow.locator("[data-timeline-dep-waiting]"),
+    ).toContainText("Menunggu: Siapkan agenda pertemuan");
+    await expect(
+      tlMixedDepRow.locator("[data-timeline-dep-done]"),
+    ).toContainText("Prasyarat selesai: Ikuti konseling pranikah");
+    await expect(
+      tlMixedDepRow.locator("[data-timeline-dep-done] .line-through"),
+    ).toHaveText("Ikuti konseling pranikah");
+    const tlInProgRow = page.locator('[data-timeline-task-id="t-m1-inprog"]');
+    await expect(
+      tlInProgRow.locator("[data-timeline-dep-done]"),
+    ).toContainText("Prasyarat selesai: Koordinasikan pertemuan keluarga");
+    const tlInProgBar = await tlInProgRow
+      .locator(".planning-timeline-taskbar")
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { bg: cs.backgroundColor, border: cs.borderTopColor };
+      });
+    expect(tlInProgBar.bg).toBe(GREEN_SOFT);
+    expect(tlInProgBar.border).toBe(GREEN);
+    expect(tlInProgBar.bg).not.toBe(AMBER_SOFT);
+    expect(tlInProgBar.border).not.toBe(AMBER_RULE);
+
+    // 5. PETA: late ItemNode, DescNode, and PNG export subtree all use the exact amber attention style
     await page.getByRole("tab", { name: "Peta" }).click();
-    await page.waitForTimeout(350);
     const petaLateNode = page
       .locator('[data-measure-key="i:M1-t-late-waiting"]')
       .first();
+    const petaLateDesc = page
+      .locator('[data-measure-key="d:M1-t-late-waiting"]')
+      .first();
+    await expect(petaLateNode).toBeVisible();
+    await expect(petaLateDesc).toBeVisible();
     await expect(petaLateNode).toHaveAttribute("data-attention", "late");
+    await expect(petaLateDesc).toHaveAttribute("data-attention", "late");
     const petaStyle = await petaLateNode.evaluate((el) => {
       const text = el.querySelector<HTMLElement>("span")!;
       const cs = getComputedStyle(el);
@@ -1579,7 +1657,129 @@ test.describe("Planning localStorage harness", () => {
     expect(petaStyle.shadow).toContain(AMBER_RULE);
     expect(petaStyle.color).toBe(AMBER_INK);
 
-    // 6. MOBILE 390px: zero horizontal page overflow across all five views
+    const petaDescStyle = await petaLateDesc.evaluate((el) => {
+      const text = el.querySelector<HTMLElement>("span")!;
+      const cs = getComputedStyle(el);
+      return {
+        bg: cs.backgroundColor,
+        shadow: cs.boxShadow,
+        color: getComputedStyle(text).color,
+      };
+    });
+    expect(petaDescStyle.bg).toBe(AMBER_SOFT);
+    expect(petaDescStyle.shadow).toContain(AMBER_RULE);
+    expect(petaDescStyle.color).toBe(AMBER_INK);
+
+    // Observe the offscreen PNG export tree while Ekspor PNG runs and confirm attention styles + PNG blob
+    await page.evaluate(() => {
+      type ExportStyleSnap = {
+        item: { attention: string | null; bg: string; shadow: string; color: string } | null;
+        desc: { attention: string | null; bg: string; shadow: string; color: string } | null;
+        pngType: string;
+        pngSize: number;
+      };
+      const w = window as unknown as {
+        __petaExportCapture?: ExportStyleSnap;
+        __petaExportCleanup?: () => void;
+      };
+      const capture: ExportStyleSnap = {
+        item: null,
+        desc: null,
+        pngType: "",
+        pngSize: 0,
+      };
+      w.__petaExportCapture = capture;
+
+      const snapshotNode = (el: HTMLElement | null) => {
+        if (!el) return null;
+        const text = el.querySelector<HTMLElement>("span");
+        const cs = getComputedStyle(el);
+        return {
+          attention: el.getAttribute("data-attention"),
+          bg: cs.backgroundColor,
+          shadow: cs.boxShadow,
+          color: text ? getComputedStyle(text).color : cs.color,
+        };
+      };
+
+      const observer = new MutationObserver(() => {
+        const exportRoot = document.querySelector<HTMLElement>(
+          '.fixed[aria-hidden="true"]',
+        );
+        if (!exportRoot) return;
+        const itemEl = exportRoot.querySelector<HTMLElement>(
+          '[data-measure-key="i:M1-t-late-waiting"]',
+        );
+        const descEl = exportRoot.querySelector<HTMLElement>(
+          '[data-measure-key="d:M1-t-late-waiting"]',
+        );
+        if (itemEl && !capture.item) capture.item = snapshotNode(itemEl);
+        if (descEl && !capture.desc) capture.desc = snapshotNode(descEl);
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+
+      const origCreate = URL.createObjectURL.bind(URL);
+      const origClick = HTMLAnchorElement.prototype.click;
+      URL.createObjectURL = (obj) => {
+        if (obj instanceof Blob && obj.type === "image/png") {
+          capture.pngType = obj.type;
+          capture.pngSize = obj.size;
+        }
+        return origCreate(obj);
+      };
+      HTMLAnchorElement.prototype.click = function () {
+        if (this.download?.endsWith(".png")) return;
+        return origClick.call(this);
+      };
+
+      w.__petaExportCleanup = () => {
+        observer.disconnect();
+        URL.createObjectURL = origCreate;
+        HTMLAnchorElement.prototype.click = origClick;
+      };
+    });
+
+    await page.getByRole("button", { name: "Ekspor PNG" }).click();
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const cap = (
+            window as unknown as {
+              __petaExportCapture?: { pngSize: number };
+            }
+          ).__petaExportCapture;
+          return cap?.pngSize ?? 0;
+        }),
+      )
+      .toBeGreaterThan(0);
+
+    const exportCapture = await page.evaluate(() => {
+      const w = window as unknown as {
+        __petaExportCapture?: {
+          item: { attention: string | null; bg: string; shadow: string; color: string } | null;
+          desc: { attention: string | null; bg: string; shadow: string; color: string } | null;
+          pngType: string;
+          pngSize: number;
+        };
+        __petaExportCleanup?: () => void;
+      };
+      const result = w.__petaExportCapture;
+      w.__petaExportCleanup?.();
+      return result;
+    });
+    expect(exportCapture?.pngType).toBe("image/png");
+    expect(exportCapture?.item).not.toBeNull();
+    expect(exportCapture?.item?.attention).toBe("late");
+    expect(exportCapture?.item?.bg).toBe(AMBER_SOFT);
+    expect(exportCapture?.item?.shadow).toContain(AMBER_RULE);
+    expect(exportCapture?.item?.color).toBe(AMBER_INK);
+    expect(exportCapture?.desc).not.toBeNull();
+    expect(exportCapture?.desc?.attention).toBe("late");
+    expect(exportCapture?.desc?.bg).toBe(AMBER_SOFT);
+    expect(exportCapture?.desc?.shadow).toContain(AMBER_RULE);
+    expect(exportCapture?.desc?.color).toBe(AMBER_INK);
+
+    // 6. MOBILE 390px: zero horizontal page overflow across all five views + touch Hasil expansion
     await page.setViewportSize({ width: 390, height: 844 });
     for (const tabName of [
       "Ringkasan",
@@ -1589,15 +1789,97 @@ test.describe("Planning localStorage harness", () => {
       "Peta",
     ]) {
       await page.getByRole("tab", { name: tabName }).click();
+      await expect(
+        page.getByRole("tabpanel", { name: tabName }),
+      ).toBeVisible();
       if (tabName === "Timeline") {
         const showTasks = page.getByLabel("Tampilkan tugas");
         if (!(await showTasks.isChecked())) await showTasks.check();
+        await expect(
+          page.locator('[data-timeline-task-id="t-late-waiting"]'),
+        ).toBeVisible();
+      } else if (tabName === "Peta") {
+        await expect(
+          page.locator('[data-measure-key="s:M1"]'),
+        ).toBeVisible();
+      } else if (tabName === "Ringkasan") {
+        // Touch-expand long Hasil text inline at 390px and verify height grows without horizontal overflow
+        const mobileOutput = page
+          .locator('[data-task-row][data-task-id="t-late-unassigned"] [data-task-output]')
+          .first();
+        const collapsedH = (await mobileOutput.boundingBox())!.height;
+        await mobileOutput.click();
+        await expect(mobileOutput).toHaveAttribute("aria-expanded", "true");
+        const expandedH = (await mobileOutput.boundingBox())!.height;
+        expect(expandedH).toBeGreaterThan(collapsedH);
       }
-      await page.waitForTimeout(150);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth,
       );
       expect(overflow, `horizontal overflow on ${tabName} at 390px`).toBeLessThanOrEqual(0);
     }
+  });
+
+  test("task sheet preserves concurrent completion on disjoint edits and warns on same-field conflicts", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/dev/planning-harness", { waitUntil: "networkidle" });
+    await expect(
+      page.getByRole("heading", { name: "Menuju Pernikahan" }),
+    ).toBeVisible();
+
+    // Case A: open ghost Penanggung jawab chip on shared-1, complete shared-1 remotely while sheet is open, then save assignee
+    const shared1Row = page.locator('[data-task-row][data-task-id="shared-1"]');
+    await shared1Row.locator('[data-chip="assignee"]').click();
+    const sheetA = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(sheetA.getByLabel("Penanggung jawab")).toBeFocused();
+
+    await page.evaluate(() => {
+      window.__planningHarness!.applyRemoteTaskDone("shared-1");
+    });
+
+    await sheetA.getByLabel("Penanggung jawab").fill("Nadia");
+    await sheetA.getByRole("button", { name: "Simpan" }).click();
+    await expect(sheetA).toBeHidden();
+
+    const afterDisjoint = await page.evaluate(() =>
+      window.__planningHarness!
+        .getPlan()
+        .tasks.find((t) => t.id === "shared-1"),
+    );
+    expect(afterDisjoint?.assignee).toBe("Nadia");
+    expect(afterDisjoint?.status).toBe("done");
+
+    // Case B: open Task Sheet on shared-2, complete shared-2 remotely, change Status in the sheet -> conflict warning, no overwrite
+    const shared2Row = page.locator('[data-task-row][data-task-id="shared-2"]');
+    await shared2Row.getByRole("button", { name: /Ubah tugas:/ }).click();
+    const sheetB = page.getByRole("dialog", { name: "Ubah tugas" });
+    await sheetB.locator("details.planning-extra-fields > summary").click();
+    await sheetB.getByLabel("Status").selectOption("in_progress");
+
+    await page.evaluate(() => {
+      window.__planningHarness!.applyRemoteTaskDone("shared-2");
+    });
+
+    await sheetB.getByRole("button", { name: "Simpan" }).click();
+    await expect(sheetB).toBeVisible();
+    await expect(
+      sheetB.getByRole("alert"),
+    ).toContainText(/Perubahan pada Status bentrok/i);
+
+    const afterConflict = await page.evaluate(() =>
+      window.__planningHarness!
+        .getPlan()
+        .tasks.find((t) => t.id === "shared-2"),
+    );
+    expect(afterConflict?.status).toBe("done");
+
+    // Clicking "Muat data terbaru" refreshes the form with remote status and clears the alert
+    await sheetB.getByRole("button", { name: "Muat data terbaru" }).click();
+    await expect(sheetB.getByRole("alert")).toHaveCount(0);
+    await expect(sheetB.getByLabel("Status")).toHaveValue("done");
+    await sheetB.getByRole("button", { name: "Batal" }).click();
+    await expect(sheetB).toBeHidden();
   });
 });
