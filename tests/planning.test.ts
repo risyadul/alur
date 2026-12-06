@@ -4,24 +4,30 @@ import {
   addDays,
   blockedBy,
   canApproveMilestone,
+  defaultPlanningTab,
   formatDateRange,
+  formatShortDate,
   isCalendarDate,
   isPlanningData,
   milestoneProgress,
   milestoneStatus,
   parseMilestoneLink,
+  planningCounts,
   planningStages,
   progress,
   reconcileMilestoneApprovals,
   removeMilestone,
   removeTask,
+  resolveSavePillState,
   setTaskStatus,
+  targetCountdown,
   toggleTaskCompletion,
   validatePlanning,
   weeklyPlan,
   type TaskStatus,
 } from "../lib/planning";
 import {
+  activeScenarioSelection,
   computeScheduleDiff,
   createBlankPlanning,
   createWeddingPlanning,
@@ -502,5 +508,125 @@ describe("planning integrity", () => {
     ).toBe(false);
     plan.tasks[0].scenarioDates!.may.dueDate = "2027-02-30";
     expect(isPlanningData(plan)).toBe(false);
+  });
+});
+
+describe("planning header and navigation helpers", () => {
+  it("chooses Ringkasan for plans with milestones, Susun for empty plans or deep links", () => {
+    const filled = createWeddingPlanning("may");
+    const empty = createBlankPlanning("2027-06-15");
+
+    expect(defaultPlanningTab(filled)).toBe("dashboard");
+    expect(defaultPlanningTab(filled, null)).toBe("dashboard");
+    expect(defaultPlanningTab(filled, "missing")).toBe("dashboard");
+    expect(defaultPlanningTab(filled, "M2")).toBe("susun");
+    expect(defaultPlanningTab(empty)).toBe("susun");
+  });
+
+  it("computes target countdown labels for future, near, same-day, and past dates", () => {
+    expect(targetCountdown("2027-05-22", "2026-12-06")).toEqual({
+      days: 167,
+      weeks: 23,
+      label: "167 hari lagi",
+      sublabel: "23 minggu",
+      overdue: false,
+    });
+    expect(targetCountdown("2026-12-10", "2026-12-06")).toEqual({
+      days: 4,
+      weeks: 0,
+      label: "4 hari lagi",
+      sublabel: "",
+      overdue: false,
+    });
+    expect(targetCountdown("2026-12-06", "2026-12-06")).toEqual({
+      days: 0,
+      weeks: 0,
+      label: "Hari ini",
+      sublabel: "",
+      overdue: false,
+    });
+    expect(targetCountdown("2026-12-01", "2026-12-06")).toEqual({
+      days: -5,
+      weeks: 0,
+      label: "5 hari lalu",
+      sublabel: "",
+      overdue: true,
+    });
+  });
+
+  it("computes header counts and progress for filled and empty plans", () => {
+    const may = createWeddingPlanning("may");
+    expect(planningCounts(may)).toEqual({
+      milestones: 4,
+      weeks: 28,
+      tasks: 31,
+      done: 0,
+      percent: 0,
+    });
+
+    const threeDone = may.tasks
+      .slice(0, 3)
+      .reduce((acc, task) => setTaskStatus(acc, task.id, "done"), may);
+    expect(planningCounts(threeDone)).toEqual({
+      milestones: 4,
+      weeks: 28,
+      tasks: 31,
+      done: 3,
+      percent: 10,
+    });
+
+    const empty = createBlankPlanning("2027-06-15");
+    expect(planningCounts(empty)).toEqual({
+      milestones: 0,
+      weeks: 0,
+      tasks: 0,
+      done: 0,
+      percent: 0,
+    });
+  });
+
+  it("identifies active scenario selection and formats compact custom dates", () => {
+    const march = createWeddingPlanning("march");
+    const may = createWeddingPlanning("may");
+    const custom = createWeddingPlanningForDate("2027-10-16", "2026-12-06");
+    const blank = createBlankPlanning("2027-05-22");
+
+    expect(activeScenarioSelection(march)).toBe("march");
+    expect(activeScenarioSelection(may)).toBe("may");
+    expect(activeScenarioSelection(custom)).toBe("custom");
+    expect(activeScenarioSelection(blank)).toBeNull();
+    expect(formatShortDate("2027-10-16")).toBe("16 Okt");
+    expect(formatShortDate("2027-05-22")).toBe("22 Mei");
+  });
+
+  it("resolves save pill state across saving, error, memory fallback, and saved", () => {
+    expect(
+      resolveSavePillState({
+        busy: true,
+        saveFailed: true,
+        storageStatus: "memory",
+      }),
+    ).toBe("saving");
+    expect(
+      resolveSavePillState({
+        busy: false,
+        saveFailed: true,
+        storageStatus: "persisted",
+      }),
+    ).toBe("error");
+    expect(
+      resolveSavePillState({
+        busy: false,
+        saveFailed: false,
+        storageStatus: "memory",
+      }),
+    ).toBe("error");
+    expect(
+      resolveSavePillState({
+        busy: false,
+        saveFailed: false,
+        storageStatus: "persisted",
+      }),
+    ).toBe("saved");
   });
 });

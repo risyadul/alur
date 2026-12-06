@@ -347,6 +347,15 @@ export function scenarioIdForTargetDate(
   return undefined;
 }
 
+export type ScenarioSelection = ScenarioId | "custom";
+
+export function activeScenarioSelection(
+  plan: PlanningData,
+): ScenarioSelection | null {
+  if (plan.templateId !== "wedding") return null;
+  return scenarioIdForTargetDate(plan.targetDate) ?? "custom";
+}
+
 /**
  * Create a wedding planning schedule computed backwards from `targetDate`.
  * When `targetDate` leaves fewer than 28 weeks from `anchorDate`, ranges are

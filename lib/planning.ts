@@ -1,6 +1,13 @@
 import type { Stage } from "./types";
 
 export type ScenarioId = "march" | "may";
+export type PlanningTab =
+  | "dashboard"
+  | "susun"
+  | "mingguan"
+  | "timeline"
+  | "peta";
+export type SavePillState = "saved" | "saving" | "error";
 export type TaskStatus = "todo" | "in_progress" | "done";
 export type Priority = "P0" | "P1";
 export interface TaskDates {
@@ -64,6 +71,13 @@ export function formatDate(date: string): string {
     day: "numeric",
     month: "short",
     year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${date}T00:00:00Z`));
+}
+export function formatShortDate(date: string): string {
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "short",
     timeZone: "UTC",
   }).format(new Date(`${date}T00:00:00Z`));
 }
@@ -512,6 +526,90 @@ export function parseMilestoneLink(
   }
   if (!candidate) return null;
   return plan.milestones.some((m) => m.id === candidate) ? candidate : null;
+}
+
+export function defaultPlanningTab(
+  plan: PlanningData,
+  linkedMilestoneId?: string | null,
+): PlanningTab {
+  if (
+    linkedMilestoneId &&
+    plan.milestones.some((m) => m.id === linkedMilestoneId)
+  ) {
+    return "susun";
+  }
+  return plan.milestones.length > 0 ? "dashboard" : "susun";
+}
+
+export interface TargetCountdown {
+  days: number;
+  weeks: number;
+  label: string;
+  sublabel: string;
+  overdue: boolean;
+}
+
+export function targetCountdown(
+  targetDate: string,
+  referenceDate: string = todayDate(),
+): TargetCountdown {
+  const days = dayNumber(targetDate) - dayNumber(referenceDate);
+  if (days > 0) {
+    const weeks = Math.floor(days / 7);
+    return {
+      days,
+      weeks,
+      label: `${days} hari lagi`,
+      sublabel: weeks > 0 ? `${weeks} minggu` : "",
+      overdue: false,
+    };
+  }
+  if (days === 0) {
+    return {
+      days: 0,
+      weeks: 0,
+      label: "Hari ini",
+      sublabel: "",
+      overdue: false,
+    };
+  }
+  const past = Math.abs(days);
+  return {
+    days,
+    weeks: Math.floor(past / 7),
+    label: `${past} hari lalu`,
+    sublabel: "",
+    overdue: true,
+  };
+}
+
+export interface PlanningCounts {
+  milestones: number;
+  weeks: number;
+  tasks: number;
+  done: number;
+  percent: number;
+}
+
+export function planningCounts(plan: PlanningData): PlanningCounts {
+  const stats = progress(plan.tasks);
+  return {
+    milestones: plan.milestones.length,
+    weeks: weeklyPlan(plan).length,
+    tasks: stats.total,
+    done: stats.done,
+    percent: stats.percent,
+  };
+}
+
+export function resolveSavePillState(input: {
+  busy: boolean;
+  saveFailed: boolean;
+  storageStatus: "persisted" | "memory";
+}): SavePillState {
+  if (input.busy) return "saving";
+  if (input.saveFailed || input.storageStatus === "memory") return "error";
+  return "saved";
 }
 
 export function planningStages(plan: PlanningData): Stage[] {
