@@ -13,12 +13,15 @@ import {
   isCalendarDate,
   isPlanningData,
   isTaskLate,
+  mergeEditedTask,
   MILESTONE_STATUS_LABELS,
   milestoneProgress,
   milestoneStatus,
   milestoneStatusKey,
   msUntilNextLocalMidnight,
+  normalizeTaskForSave,
   parseMilestoneLink,
+  partitionTaskDependencies,
   planningCounts,
   planningStages,
   progress,
@@ -985,6 +988,113 @@ describe("planning header and navigation helpers", () => {
       const futureItem = allItems.find((i) => i.id.endsWith("-followup-15"))!;
       expect(futureItem.attention).toBeFalsy();
       expect(futureItem.desc).not.toContain("Terlambat");
+    });
+
+    it("partitions task dependencies into waiting and completed without hiding completed dependencies", () => {
+      const plan = createWeddingPlanning("may");
+      const gate = plan.tasks.find((t) => t.id === "followup-1")!;
+      // followup-1 depends on shared-9, shared-13, shared-14
+      const initial = partitionTaskDependencies(plan, gate);
+      expect(initial.waiting.map((t) => t.id)).toEqual([
+        "shared-9",
+        "shared-13",
+        "shared-14",
+      ]);
+      expect(initial.completed).toEqual([]);
+
+      // Complete one dependency -> appears in completed, remaining two stay in waiting
+      const oneDone = setTaskStatus(plan, "shared-9", "done");
+      const mixed = partitionTaskDependencies(oneDone, gate);
+      expect(mixed.waiting.map((t) => t.id)).toEqual(["shared-13", "shared-14"]);
+      expect(mixed.completed.map((t) => t.id)).toEqual(["shared-9"]);
+
+      // Complete all dependencies -> all three remain visible in completed
+      const allDone = gate.dependencies.reduce(
+        (acc, id) => setTaskStatus(acc, id, "done"),
+        plan,
+      );
+      const finished = partitionTaskDependencies(allDone, gate);
+      expect(finished.waiting).toEqual([]);
+      expect(finished.completed.map((t) => t.id)).toEqual([
+        "shared-9",
+        "shared-13",
+        "shared-14",
+      ]);
+    });
+
+    it("merges disjoint task sheet edits onto latest plan, preserves concurrent completion, and detects conflicts or deletions", () => {
+      const basePlan = createWeddingPlanning("may");
+      const original = basePlan.tasks.find((t) => t.id === "shared-1")!;
+      const baseTask = normalizeTaskForSave(original);
+
+      // 1. Concurrent completion elsewhere while user only edits Penanggung jawab -> merge preserves both
+      const remotelyCompletedPlan = setTaskStatus(basePlan, "shared-1", "done");
+      const draftAssigneeOnly = { ...baseTask, assignee: "  Nadia  " };
+      const merged = mergeEditedTask(
+        remotelyCompletedPlan,
+        baseTask,
+        draftAssigneeOnly,
+        true,
+      );
+      expect(merged.ok).toBe(true);
+      if (merged.ok) {
+        const saved = merged.plan.tasks.find((t) => t.id === "shared-1")!;
+        expect(saved.assignee).toBe("Nadia");
+        expect(saved.status).toBe("done");
+        expect(saved.completedAt).toBeTruthy();
+      }
+
+      // 2. True field conflict: remote completed status while user changed status to in_progress -> conflict reported
+      const draftConflictingStatus = {
+        ...baseTask,
+        status: "in_progress" as const,
+      };
+      const conflicted = mergeEditedTask(
+        remotelyCompletedPlan,
+        baseTask,
+        draftConflictingStatus,
+        true,
+      );
+      expect(conflicted.ok).toBe(false);
+      if (!conflicted.ok && conflicted.kind === "conflict") {
+        expect(conflicted.conflictingFields).toEqual(["status"]);
+        expect(conflicted.message).toMatch(/Status/);
+      } else {
+        throw new Error("Expected conflict result");
+      }
+
+      // 3. Task deleted elsewhere while sheet open -> deleted error reported (not silently recreated)
+      const remotelyDeletedPlan = removeTask(basePlan, "shared-1");
+      const deleted = mergeEditedTask(
+        remotelyDeletedPlan,
+        baseTask,
+        draftAssigneeOnly,
+        true,
+      );
+      expect(deleted.ok).toBe(false);
+      if (!deleted.ok) {
+        expect(deleted.kind).toBe("deleted");
+        expect(deleted.message).toMatch(/dihapus/i);
+      }
+
+      // 4. New task creation appends cleanly without conflict
+      const newTask = {
+        id: "new-task-1",
+        title: "  Konfirmasi katering  ",
+        milestoneIds: ["M2"],
+        priority: "P0" as const,
+        status: "todo" as const,
+        dueDate: "2027-01-20",
+        dependencies: [],
+        assignee: "  Fikri ",
+      };
+      const created = mergeEditedTask(basePlan, newTask, newTask, false);
+      expect(created.ok).toBe(true);
+      if (created.ok) {
+        const added = created.plan.tasks.find((t) => t.id === "new-task-1")!;
+        expect(added.title).toBe("Konfirmasi katering");
+        expect(added.assignee).toBe("Fikri");
+      }
     });
   });
 });

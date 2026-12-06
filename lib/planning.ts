@@ -629,6 +629,218 @@ export function blockedBy(
     (t) => task.dependencies.includes(t.id) && t.status !== "done",
   );
 }
+
+export interface TaskDependencySummary {
+  waiting: PlanningTask[];
+  completed: PlanningTask[];
+}
+
+/**
+ * Partition a task's dependencies into incomplete blockers and completed
+ * dependencies so views like Timeline can keep completed dependencies visible
+ * and marked done instead of hiding them.
+ */
+export function partitionTaskDependencies(
+  plan: PlanningData,
+  task: PlanningTask,
+): TaskDependencySummary {
+  const byId = new Map(plan.tasks.map((t) => [t.id, t]));
+  const waiting: PlanningTask[] = [];
+  const completed: PlanningTask[] = [];
+  for (const depId of task.dependencies) {
+    const dep = byId.get(depId);
+    if (!dep) continue;
+    if (dep.status === "done") completed.push(dep);
+    else waiting.push(dep);
+  }
+  return { waiting, completed };
+}
+
+export function normalizeTaskForSave(task: PlanningTask): PlanningTask {
+  const next: PlanningTask = {
+    ...task,
+    title: task.title.trim(),
+  };
+  const assignee = task.assignee?.trim();
+  if (assignee) next.assignee = assignee;
+  else delete next.assignee;
+  const expectedOutput = task.expectedOutput?.trim();
+  if (expectedOutput) next.expectedOutput = expectedOutput;
+  else delete next.expectedOutput;
+  const notes = task.notes?.trim();
+  if (notes) next.notes = notes;
+  else delete next.notes;
+  if (!next.startDate) delete next.startDate;
+  return next;
+}
+
+export type TaskMergeField =
+  | "title"
+  | "milestoneIds"
+  | "priority"
+  | "status"
+  | "startDate"
+  | "dueDate"
+  | "dependencies"
+  | "assignee"
+  | "expectedOutput"
+  | "notes";
+
+const TASK_MERGE_FIELD_LABELS: Record<TaskMergeField, string> = {
+  title: "Judul tugas",
+  milestoneIds: "Milestone",
+  priority: "Prioritas",
+  status: "Status",
+  startDate: "Mulai",
+  dueDate: "Tenggat",
+  dependencies: "Menunggu tugas lain",
+  assignee: "Penanggung jawab",
+  expectedOutput: "Hasil yang diharapkan",
+  notes: "Catatan",
+};
+
+export type MergeEditedTaskResult =
+  | { ok: true; plan: PlanningData }
+  | { ok: false; kind: "deleted"; message: string }
+  | {
+      ok: false;
+      kind: "conflict";
+      conflictingFields: TaskMergeField[];
+      message: string;
+    };
+
+function sameOrderedList(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+function sameStringSet(a: string[], b: string[]): boolean {
+  const sa = [...new Set(a)].sort();
+  const sb = [...new Set(b)].sort();
+  return sameOrderedList(sa, sb);
+}
+
+/**
+ * Three-way field-level merge for PlanningTaskSheet saves:
+ * - Preserves concurrent updates to untouched fields (e.g., task completed
+ *   elsewhere while the user edited Penanggung jawab).
+ * - Reports a conflict when the same field changed both remotely and in the sheet.
+ * - Reports deletion when an existing task was removed while the sheet was open.
+ */
+export function mergeEditedTask(
+  currentPlan: PlanningData,
+  baseTask: PlanningTask,
+  draftTask: PlanningTask,
+  existedAtOpen: boolean,
+): MergeEditedTaskResult {
+  const base = normalizeTaskForSave(baseTask);
+  const draft = normalizeTaskForSave(draftTask);
+
+  if (!existedAtOpen) {
+    const withStatus = setTaskStatus(
+      { ...currentPlan, tasks: [draft] },
+      draft.id,
+      draft.status,
+    ).tasks[0];
+    return {
+      ok: true,
+      plan: {
+        ...currentPlan,
+        tasks: [...currentPlan.tasks, withStatus],
+      },
+    };
+  }
+
+  const currentRaw = currentPlan.tasks.find((t) => t.id === base.id);
+  if (!currentRaw) {
+    return {
+      ok: false,
+      kind: "deleted",
+      message:
+        "Tugas ini sudah dihapus di tempat lain. Tutup dialog untuk melihat data terbaru.",
+    };
+  }
+
+  const current = normalizeTaskForSave(currentRaw);
+  const conflictingFields: TaskMergeField[] = [];
+  const merged: PlanningTask = { ...current };
+  let userChangedStatus = false;
+  let userChangedDates = false;
+
+  const mergeField = <K extends TaskMergeField>(
+    field: K,
+    equal: (a: PlanningTask[K], b: PlanningTask[K]) => boolean,
+  ) => {
+    const userChanged = !equal(base[field], draft[field]);
+    const remoteChanged = !equal(base[field], current[field]);
+    if (userChanged && remoteChanged && !equal(draft[field], current[field])) {
+      conflictingFields.push(field);
+      return;
+    }
+    if (userChanged) {
+      if (draft[field] === undefined) {
+        delete merged[field];
+      } else {
+        merged[field] = draft[field];
+      }
+      if (field === "status") userChangedStatus = true;
+      if (field === "startDate" || field === "dueDate") userChangedDates = true;
+    }
+  };
+
+  const strictEq = <T,>(a: T, b: T) => a === b;
+  mergeField("title", strictEq);
+  mergeField("milestoneIds", sameOrderedList);
+  mergeField("priority", strictEq);
+  mergeField("status", strictEq);
+  mergeField("startDate", strictEq);
+  mergeField("dueDate", strictEq);
+  mergeField("dependencies", sameStringSet);
+  mergeField("assignee", strictEq);
+  mergeField("expectedOutput", strictEq);
+  mergeField("notes", strictEq);
+
+  if (conflictingFields.length > 0) {
+    const labels = conflictingFields.map((f) => TASK_MERGE_FIELD_LABELS[f]);
+    return {
+      ok: false,
+      kind: "conflict",
+      conflictingFields,
+      message: `Perubahan pada ${labels.join(", ")} bentrok dengan pembaruan terbaru di tempat lain. Muat data terbaru untuk memeriksa sebelum menyimpan lagi.`,
+    };
+  }
+
+  if (userChangedDates && currentPlan.scenarioId && currentRaw.scenarioDates) {
+    merged.scenarioDates = {
+      ...currentRaw.scenarioDates,
+      [currentPlan.scenarioId]: {
+        startDate: merged.startDate,
+        dueDate: merged.dueDate,
+      },
+    };
+  }
+
+  const withMerged: PlanningData = {
+    ...currentPlan,
+    tasks: currentPlan.tasks.map((t) => (t.id === merged.id ? merged : t)),
+  };
+
+  const finalPlan = userChangedStatus
+    ? setTaskStatus(
+        {
+          ...withMerged,
+          tasks: withMerged.tasks.map((t) =>
+            t.id === merged.id
+              ? { ...t, status: currentRaw.status, completedAt: currentRaw.completedAt }
+              : t,
+          ),
+        },
+        merged.id,
+        merged.status,
+      )
+    : withMerged;
+
+  return { ok: true, plan: finalPlan };
+}
 export function setTaskStatus(
   plan: PlanningData,
   id: string,
