@@ -505,6 +505,7 @@ export function proposeScenario(
         };
       }),
       tasks: plan.tasks.map((task) => {
+        if (task.status === "done") return task;
         const bt = baseTasks.get(task.id);
         if (!bt) return task;
         return {
@@ -590,72 +591,140 @@ export function proposeWeddingSchedule(
   return next;
 }
 
-function inferRelativeAnchor(plan: PlanningData): string {
-  const counts = new Map<string, number>();
-  const bump = (d?: string) => {
-    if (!d || !isCalendarDate(d)) return;
-    counts.set(d, (counts.get(d) ?? 0) + 1);
-  };
-  for (const id of ["shared-1", "shared-2", "shared-3", "shared-4"]) {
-    const task = plan.tasks.find((t) => t.id === id);
-    bump(task?.startDate);
-  }
-  for (const key of ["M1", "M2"] as const) {
-    const m = plan.milestones.find((v) => v.templateKey === key);
-    bump(m?.startDate);
-  }
-  let bestDate: string | null = null;
-  let bestCount = 0;
-  for (const [date, count] of counts) {
-    if (count > bestCount) {
-      bestDate = date;
-      bestCount = count;
-    }
-  }
-  return bestDate ?? addDays(plan.targetDate, -TEMPLATE_SPAN_DAYS);
-}
-
 /**
- * Detect template milestones whose current start/end dates differ from what the
- * wedding template generates for the plan's current target date (works across
- * reloads without needing any extra persisted schema field).
+ * Detect template milestones whose current start/end dates differ from the
+ * underlying template schedule (works across reloads, after reschedules that
+ * kept completed tasks' dates, and after "Simpan target" without rescheduling,
+ * with no extra persisted schema field).
  */
 export function detectHandEditedMilestones(
   plan: PlanningData,
 ): PlanningMilestone[] {
   if (plan.templateId !== "wedding") return [];
+  const templateMilestones = plan.milestones.filter((m) =>
+    Boolean(m.templateKey),
+  );
+  if (!templateMilestones.length) return [];
+
   const base = getWeddingTemplateBase();
   const baseMilestones = new Map(base.milestones.map((m) => [m.key, m]));
-  const inferredAnchor = inferRelativeAnchor(plan);
-  const inferredMapper = createScheduleMapper(plan.targetDate, inferredAnchor);
-  const fullMapper = createScheduleMapper(
-    plan.targetDate,
-    addDays(plan.targetDate, -TEMPLATE_SPAN_DAYS),
+  const baseTasks = new Map(base.tasks.map((t) => [t.id, t]));
+  const nonDoneTemplateTasks = plan.tasks.filter(
+    (t) => t.status !== "done" && baseTasks.has(t.id),
   );
-  const matchedScenario = scenarioIdForTargetDate(plan.targetDate);
 
-  return plan.milestones.filter((m) => {
-    if (!m.templateKey) return false;
-    const bm = baseMilestones.get(m.templateKey);
-    if (!bm) return false;
-    const idx = Number(m.templateKey.slice(1)) - 1;
-    if (matchedScenario) {
-      const [legStart, legEnd] = SCENARIOS[matchedScenario].ranges[idx];
-      if (m.startDate === legStart && m.endDate === legEnd) return false;
+  // Build finite candidate template baselines (legacy fixed scenarios + relative
+  // target/anchor pairs from milestones and non-done tasks) and pick the one
+  // with maximum consensus across milestones (tie-broken by non-done tasks and
+  // matching plan.targetDate).
+  type Candidate = {
+    rangeFor: (
+      key: NonNullable<PlanningMilestone["templateKey"]>,
+    ) => readonly [string, string];
+    taskMatchCount: () => number;
+    matchesCurrentTarget: boolean;
+  };
+
+  const candidates: Candidate[] = [];
+
+  for (const sc of ["march", "may"] as const) {
+    candidates.push({
+      rangeFor: (key) => SCENARIOS[sc].ranges[Number(key.slice(1)) - 1],
+      taskMatchCount: () =>
+        nonDoneTemplateTasks.filter((t) => {
+          const sd = t.scenarioDates?.[sc];
+          return (
+            sd &&
+            t.dueDate === sd.dueDate &&
+            (t.startDate ?? undefined) === (sd.startDate ?? undefined)
+          );
+        }).length,
+      matchesCurrentTarget: plan.targetDate === SCENARIOS[sc].targetDate,
+    });
+  }
+
+  const targetCandidates = new Set<string>();
+  const addTarget = (d?: string) => {
+    if (d && isCalendarDate(d)) targetCandidates.add(d);
+  };
+  addTarget(plan.targetDate);
+  addTarget(plan.milestones.find((m) => m.templateKey === "M4")?.endDate);
+  const f15 = plan.tasks.find(
+    (t) => t.id === "followup-15" && t.status !== "done",
+  );
+  addTarget(f15?.dueDate);
+
+  const anchorCandidates = new Set<string>();
+  const addAnchor = (d?: string) => {
+    if (d && isCalendarDate(d)) anchorCandidates.add(d);
+  };
+  addAnchor(plan.milestones.find((m) => m.templateKey === "M1")?.startDate);
+  addAnchor(plan.milestones.find((m) => m.templateKey === "M2")?.startDate);
+  for (const id of ["shared-1", "shared-2", "shared-3", "shared-4"]) {
+    const t = plan.tasks.find((v) => v.id === id && v.status !== "done");
+    addAnchor(t?.startDate);
+  }
+  for (const target of targetCandidates) {
+    addAnchor(addDays(target, -TEMPLATE_SPAN_DAYS));
+  }
+
+  for (const target of targetCandidates) {
+    for (const anchor of anchorCandidates) {
+      if (dayNumber(target) <= dayNumber(anchor)) continue;
+      const { mapDate } = createScheduleMapper(target, anchor);
+      candidates.push({
+        rangeFor: (key) => {
+          const bm = baseMilestones.get(key)!;
+          return [mapDate(bm.startDate), mapDate(bm.endDate)] as const;
+        },
+        taskMatchCount: () =>
+          nonDoneTemplateTasks.filter((t) => {
+            const bt = baseTasks.get(t.id)!;
+            return (
+              t.dueDate === mapDate(bt.dueDate) &&
+              t.startDate === mapDate(bt.startDate)
+            );
+          }).length,
+        matchesCurrentTarget: target === plan.targetDate,
+      });
     }
-    if (
-      m.startDate === inferredMapper.mapDate(bm.startDate) &&
-      m.endDate === inferredMapper.mapDate(bm.endDate)
-    ) {
-      return false;
+  }
+
+  let bestCandidate: Candidate | null = null;
+  let bestMsMatches = -1;
+  let bestTaskMatches = -1;
+  let bestTargetMatch = false;
+
+  for (const candidate of candidates) {
+    let msMatches = 0;
+    for (const m of templateMilestones) {
+      const [expStart, expEnd] = candidate.rangeFor(m.templateKey!);
+      if (m.startDate === expStart && m.endDate === expEnd) msMatches += 1;
     }
-    if (
-      m.startDate === fullMapper.mapDate(bm.startDate) &&
-      m.endDate === fullMapper.mapDate(bm.endDate)
-    ) {
-      return false;
+    if (msMatches < bestMsMatches) continue;
+    const taskMatches = candidate.taskMatchCount();
+    const isBetter =
+      msMatches > bestMsMatches ||
+      (msMatches === bestMsMatches && taskMatches > bestTaskMatches) ||
+      (msMatches === bestMsMatches &&
+        taskMatches === bestTaskMatches &&
+        candidate.matchesCurrentTarget &&
+        !bestTargetMatch);
+    if (isBetter) {
+      bestCandidate = candidate;
+      bestMsMatches = msMatches;
+      bestTaskMatches = taskMatches;
+      bestTargetMatch = candidate.matchesCurrentTarget;
     }
-    return true;
+  }
+
+  if (!bestCandidate || bestMsMatches === 0) {
+    return templateMilestones;
+  }
+
+  return templateMilestones.filter((m) => {
+    const [expStart, expEnd] = bestCandidate.rangeFor(m.templateKey!);
+    return m.startDate !== expStart || m.endDate !== expEnd;
   });
 }
 

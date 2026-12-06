@@ -189,6 +189,71 @@ describe("planning schedules and progress", () => {
     legacy.milestones[2] = { ...legacy.milestones[2], startDate: "2027-01-10" };
     expect(detectHandEditedMilestones(legacy).map((m) => m.id)).toEqual(["M3"]);
   });
+  it("does not falsely flag milestones after a reschedule with done tasks or after Simpan target", () => {
+    // Flow A: mark shared-1..4 done, reschedule a week later to 2027-06-19
+    let plan = createWeddingPlanningForDate("2027-05-22", "2026-12-06");
+    for (const id of ["shared-1", "shared-2", "shared-3", "shared-4"]) {
+      plan = setTaskStatus(plan, id, "done");
+    }
+    const rescheduled = proposeWeddingSchedule(plan, "2027-06-19", "2026-12-13");
+    expect(detectHandEditedMilestones(rescheduled)).toEqual([]);
+
+    // Next preview after reschedule should report 0 hand-edited milestones
+    const nextPreview = proposeWeddingSchedule(
+      rescheduled,
+      "2027-03-27",
+      "2026-12-13",
+    );
+    expect(computeScheduleDiff(rescheduled, nextPreview).handEditedMilestones).toEqual([]);
+
+    // Hand-editing M2 after that reschedule flags ONLY M2
+    const editedAfterReschedule = {
+      ...rescheduled,
+      milestones: rescheduled.milestones.map((m) =>
+        m.id === "M2" ? { ...m, endDate: "2027-03-20" } : m,
+      ),
+    };
+    expect(
+      detectHandEditedMilestones(editedAfterReschedule).map((m) => m.id),
+    ).toEqual(["M2"]);
+
+    // Flow B: "Simpan target" changes targetDate without moving milestone dates
+    const savedTargetOnly = {
+      ...createWeddingPlanningForDate("2027-05-22", "2026-12-06"),
+      targetDate: "2027-06-01",
+    };
+    expect(detectHandEditedMilestones(savedTargetOnly)).toEqual([]);
+
+    // Hand-editing M1 after "Simpan target" flags ONLY M1
+    const editedAfterTargetOnly = {
+      ...savedTargetOnly,
+      milestones: savedTargetOnly.milestones.map((m) =>
+        m.id === "M1" ? { ...m, endDate: "2027-01-25" } : m,
+      ),
+    };
+    expect(
+      detectHandEditedMilestones(editedAfterTargetOnly).map((m) => m.id),
+    ).toEqual(["M1"]);
+
+    // Hand-editing M4 alone still flags ONLY M4 (not M1..M3)
+    const basePlan = createWeddingPlanningForDate("2027-05-22", "2026-12-06");
+    const editedM4 = {
+      ...basePlan,
+      milestones: basePlan.milestones.map((m) =>
+        m.id === "M4" ? { ...m, endDate: "2027-05-28" } : m,
+      ),
+    };
+    expect(detectHandEditedMilestones(editedM4).map((m) => m.id)).toEqual([
+      "M4",
+    ]);
+
+    // Legacy plan after "Simpan target" without reschedule flags 0 milestones
+    const legacyTargetOnly = {
+      ...createWeddingPlanning("may"),
+      targetDate: "2027-06-01",
+    };
+    expect(detectHandEditedMilestones(legacyTargetOnly)).toEqual([]);
+  });
   it("preserves work, IDs and custom tasks across scenario changes and round trips", () => {
     let plan = createWeddingPlanning("march");
     plan = setTaskStatus(plan, "followup-11", "done");
