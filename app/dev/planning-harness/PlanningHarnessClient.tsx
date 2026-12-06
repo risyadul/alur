@@ -2,7 +2,16 @@
 
 import { useEffect, useRef, useState } from "react";
 import { PlanningView } from "@/components/planning/PlanningView";
-import { removeTask, setTaskStatus, type PlanningData } from "@/lib/planning";
+import {
+  PlanningTaskSheet,
+  type EditingTaskSession,
+} from "@/components/planning/PlanningTaskSheet";
+import {
+  removeTask,
+  setTaskStatus,
+  type PlanningData,
+  type SavePlanningResult,
+} from "@/lib/planning";
 import { createWeddingPlanning } from "@/lib/planning-template";
 import type { PlanningFlow } from "@/lib/types";
 
@@ -10,6 +19,11 @@ interface HarnessApi {
   setShouldFail: (shouldFail: boolean) => void;
   applyRemoteTaskDone: (taskId: string) => void;
   applyRemoteTaskDelete: (taskId: string) => void;
+  openControlledTaskSheet: (
+    taskId: string,
+    nextSaveResult: SavePlanningResult,
+  ) => void;
+  closeControlledTaskSheet: () => void;
   getSavedPlans: () => PlanningData[];
   getPlan: () => PlanningData;
 }
@@ -34,6 +48,10 @@ function makeInitialFlow(): PlanningFlow {
 
 export function PlanningHarnessClient() {
   const [flow, setFlow] = useState<PlanningFlow>(() => makeInitialFlow());
+  const [controlledSession, setControlledSession] =
+    useState<EditingTaskSession | null>(null);
+  const controlledResultRef = useRef<SavePlanningResult>({ ok: true });
+  const controlledSeqRef = useRef(0);
   const shouldFailRef = useRef(false);
   const savedPlansRef = useRef<PlanningData[]>([]);
   const latestPlanRef = useRef<PlanningData>(flow.planning);
@@ -59,6 +77,23 @@ export function PlanningHarnessClient() {
           planning: removeTask(prev.planning, taskId),
         }));
       },
+      openControlledTaskSheet: (
+        taskId: string,
+        nextSaveResult: SavePlanningResult,
+      ) => {
+        const task = latestPlanRef.current.tasks.find((t) => t.id === taskId);
+        if (!task) return;
+        controlledResultRef.current = nextSaveResult;
+        controlledSeqRef.current += 1;
+        setControlledSession({
+          task,
+          focusField: "title",
+          seq: controlledSeqRef.current,
+        });
+      },
+      closeControlledTaskSheet: () => {
+        setControlledSession(null);
+      },
       getSavedPlans: () => savedPlansRef.current,
       getPlan: () => latestPlanRef.current,
     };
@@ -76,14 +111,23 @@ export function PlanningHarnessClient() {
   }
 
   return (
-    <PlanningView
-      flow={flow}
-      isRealtime
-      storageStatus="persisted"
-      onSave={handleSave}
-      onBack={() => {}}
-      onEditFlow={() => {}}
-      onDeleteFlow={() => {}}
-    />
+    <>
+      <PlanningView
+        flow={flow}
+        isRealtime
+        storageStatus="persisted"
+        onSave={handleSave}
+        onBack={() => {}}
+        onEditFlow={() => {}}
+        onDeleteFlow={() => {}}
+      />
+      <PlanningTaskSheet
+        plan={flow.planning}
+        session={controlledSession}
+        busy={false}
+        onSave={async () => controlledResultRef.current}
+        onClose={() => setControlledSession(null)}
+      />
+    </>
   );
 }
