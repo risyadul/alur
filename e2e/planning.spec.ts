@@ -2,18 +2,20 @@ import { expect, test, type Page } from "@playwright/test";
 
 const FIXED_NOW = new Date("2026-12-06T07:00:00+07:00");
 
+const COLD_START_TIMEOUT = 20_000;
+
 export async function clearLocalAlur(page: Page) {
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await expect(
     page.getByRole("button", { name: "Buat alur" }).first(),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: COLD_START_TIMEOUT });
   await page.evaluate(() => {
     window.localStorage.clear();
   });
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(
     page.getByRole("button", { name: "Buat alur" }).first(),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: COLD_START_TIMEOUT });
 }
 
 test.describe("Planning localStorage harness", () => {
