@@ -9,6 +9,7 @@ import {
   isPlanningData,
   milestoneProgress,
   milestoneStatus,
+  parseMilestoneLink,
   planningStages,
   progress,
   reconcileMilestoneApprovals,
@@ -436,6 +437,12 @@ describe("planning schedules and progress", () => {
     expect(prevMap.get(taskId)).toBe("in_progress");
     const unticked = toggleTaskCompletion(ticked, taskId, false, prevMap);
     expect(unticked.tasks[0].status).toBe("in_progress");
+
+    expect(parseMilestoneLink("#milestone=M3", "", plan)).toBe("M3");
+    expect(parseMilestoneLink("", "?milestone=M2", plan)).toBe("M2");
+    expect(parseMilestoneLink("#milestone=%E0%A4", "", plan)).toBeNull();
+    expect(parseMilestoneLink("#milestone=%ZZ", "", plan)).toBeNull();
+    expect(parseMilestoneLink("#milestone=missing", "", plan)).toBeNull();
   });
 });
 

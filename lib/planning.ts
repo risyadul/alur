@@ -494,6 +494,26 @@ export function weeklyPlan(plan: PlanningData) {
     };
   });
 }
+export function parseMilestoneLink(
+  hash: string,
+  search: string,
+  plan: PlanningData,
+): string | null {
+  const hashMatch = hash.match(/^#milestone=(.+)$/);
+  let candidate: string | null = null;
+  if (hashMatch) {
+    try {
+      candidate = decodeURIComponent(hashMatch[1]);
+    } catch {
+      return null;
+    }
+  } else {
+    candidate = new URLSearchParams(search).get("milestone");
+  }
+  if (!candidate) return null;
+  return plan.milestones.some((m) => m.id === candidate) ? candidate : null;
+}
+
 export function planningStages(plan: PlanningData): Stage[] {
   return plan.milestones.map((m) => ({
     id: m.id,

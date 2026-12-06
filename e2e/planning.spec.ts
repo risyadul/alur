@@ -436,6 +436,18 @@ test.describe("Planning localStorage harness", () => {
     await expect(m4Details).toHaveAttribute("open", "");
     await expect(m4Details).toBeInViewport();
 
+    // 7b. Malformed #milestone= hash does not throw URIError or crash rendering
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+    const currentPath = new URL(page.url()).pathname;
+    await page.goto(`${currentPath}#milestone=%E0%A4`, {
+      waitUntil: "networkidle",
+    });
+    await expect(
+      page.getByRole("heading", { name: "Menuju Pernikahan" }),
+    ).toBeVisible();
+    expect(pageErrors).toEqual([]);
+
     // 8. Export JSON revokes object URL asynchronously (not synchronously)
     const revokeTiming = await page.evaluate(async () => {
       let revokedSync = false;

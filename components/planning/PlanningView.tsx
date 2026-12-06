@@ -9,6 +9,7 @@ import {
   isCalendarDate,
   milestoneProgress,
   milestoneStatus,
+  parseMilestoneLink,
   planningStages,
   progress,
   reconcileMilestoneApprovals,
@@ -67,11 +68,7 @@ type Props = {
 
 function readInitialMilestoneLink(plan: PlanningData): string | null {
   if (typeof window === "undefined") return null;
-  const hashMatch = window.location.hash.match(/^#milestone=(.+)$/);
-  const queryId = new URLSearchParams(window.location.search).get("milestone");
-  const candidate = hashMatch ? decodeURIComponent(hashMatch[1]) : queryId;
-  if (!candidate) return null;
-  return plan.milestones.some((m) => m.id === candidate) ? candidate : null;
+  return parseMilestoneLink(window.location.hash, window.location.search, plan);
 }
 
 export function PlanningView({
