@@ -445,6 +445,8 @@ export function PlanningView({
     try {
       await onSave(prepared.plan);
       setPendingRetry(null);
+      setError("");
+      if (inModal) setModalError("");
       if (prepared.resets.length > 0) {
         setResetReasons((prev) => {
           const updated = { ...prev };

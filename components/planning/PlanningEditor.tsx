@@ -4,6 +4,7 @@ import {
   canApproveMilestone,
   defaultMilestoneDateRange,
   formatDateRange,
+  isCalendarDate,
   normalizeMilestoneForSave,
   removeMilestone,
   resolveDeleteFailureMessage,
@@ -60,10 +61,27 @@ export function PlanningEditor({
   const formId = useId();
   const [editingMilestone, setEditingMilestone] =
     useState<PlanningMilestone | null>(null);
+  const [criteriaRows, setCriteriaRows] = useState<
+    Array<{ key: string; value: string }>
+  >([]);
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState(false);
-  const criteriaRefs = useRef<Array<HTMLTextAreaElement | null>>([]);
+  const criteriaInputRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
   const addCriteriaBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingCriteriaFocusRef = useRef<
+    { kind: "row"; key: string } | { kind: "add" } | null
+  >(null);
+
+  useEffect(() => {
+    const target = pendingCriteriaFocusRef.current;
+    if (!target) return;
+    pendingCriteriaFocusRef.current = null;
+    if (target.kind === "add") {
+      addCriteriaBtnRef.current?.focus();
+    } else {
+      criteriaInputRefs.current.get(target.key)?.focus();
+    }
+  }, [criteriaRows]);
 
   useEffect(() => {
     if (!focusedMilestone) return;
@@ -76,11 +94,19 @@ export function PlanningEditor({
 
   const openMilestone = (next: PlanningMilestone) => {
     setEditingMilestone(next);
+    setCriteriaRows(
+      next.definitionOfDone.map((value) => ({ key: createId(), value })),
+    );
+    pendingCriteriaFocusRef.current = null;
     setError("");
     setDeleting(false);
   };
   const close = () => {
-    if (!busy) setEditingMilestone(null);
+    if (!busy) {
+      pendingCriteriaFocusRef.current = null;
+      setEditingMilestone(null);
+      setCriteriaRows([]);
+    }
   };
   function addTask(milestone: PlanningMilestone) {
     onEditTask(
@@ -104,7 +130,10 @@ export function PlanningEditor({
 
   async function saveMilestone() {
     if (!editingMilestone) return;
-    const value = normalizeMilestoneForSave(editingMilestone);
+    const value = normalizeMilestoneForSave({
+      ...editingMilestone,
+      definitionOfDone: criteriaRows.map((row) => row.value),
+    });
     const original = plan.milestones.find((m) => m.id === value.id);
     if (
       original &&
@@ -130,6 +159,7 @@ export function PlanningEditor({
         onToggleMilestoneOpen?.(editingMilestone.id, true);
       }
       setEditingMilestone(null);
+      setCriteriaRows([]);
     } else {
       setError(result.message);
     }
@@ -139,40 +169,29 @@ export function PlanningEditor({
     setEditingMilestone((prev) => (prev ? { ...prev, ...patch } : prev));
   }
 
-  function updateCriterion(index: number, value: string) {
-    setEditingMilestone((prev) => {
-      if (!prev) return prev;
-      const next = [...prev.definitionOfDone];
-      next[index] = value;
-      return { ...prev, definitionOfDone: next };
-    });
+  function updateCriterion(rowKey: string, value: string) {
+    setCriteriaRows((prev) =>
+      prev.map((row) => (row.key === rowKey ? { ...row, value } : row)),
+    );
   }
 
   function addCriterion() {
-    setEditingMilestone((prev) => {
-      if (!prev) return prev;
-      const nextIndex = prev.definitionOfDone.length;
-      window.requestAnimationFrame(() => {
-        criteriaRefs.current[nextIndex]?.focus();
-      });
-      return { ...prev, definitionOfDone: [...prev.definitionOfDone, ""] };
-    });
+    const nextKey = createId();
+    pendingCriteriaFocusRef.current = { kind: "row", key: nextKey };
+    setCriteriaRows((prev) => [...prev, { key: nextKey, value: "" }]);
   }
 
-  function removeCriterion(index: number) {
-    setEditingMilestone((prev) => {
-      if (!prev) return prev;
-      const next = prev.definitionOfDone.filter((_, i) => i !== index);
-      window.requestAnimationFrame(() => {
-        if (next.length === 0) {
-          addCriteriaBtnRef.current?.focus();
-          return;
-        }
-        const focusIndex = Math.min(index, next.length - 1);
-        criteriaRefs.current[focusIndex]?.focus();
-      });
-      return { ...prev, definitionOfDone: next };
-    });
+  function removeCriterion(rowKey: string) {
+    const index = criteriaRows.findIndex((row) => row.key === rowKey);
+    const remaining = criteriaRows.filter((row) => row.key !== rowKey);
+    if (remaining.length === 0) {
+      pendingCriteriaFocusRef.current = { kind: "add" };
+    } else {
+      const nextRow =
+        remaining[Math.min(Math.max(index, 0), remaining.length - 1)];
+      pendingCriteriaFocusRef.current = { kind: "row", key: nextRow.key };
+    }
+    setCriteriaRows(remaining);
   }
 
   async function deleteEdited() {
@@ -406,7 +425,10 @@ export function PlanningEditor({
         subtitle={
           editingMilestone
             ? existing
-              ? `${String(existingIndex + 1).padStart(2, "0")} · ${formatDateRange(editingMilestone.startDate, editingMilestone.endDate)}`
+              ? isCalendarDate(editingMilestone.startDate) &&
+                isCalendarDate(editingMilestone.endDate)
+                ? `${String(existingIndex + 1).padStart(2, "0")} · ${formatDateRange(editingMilestone.startDate, editingMilestone.endDate)}`
+                : `${String(existingIndex + 1).padStart(2, "0")} · Rentang tanggal belum lengkap`
               : "Default: hari ini sampai target"
             : undefined
         }
@@ -531,14 +553,14 @@ export function PlanningEditor({
                 <small>Tanda “kriteria terpenuhi” butuh minimal satu.</small>
               </legend>
               <div className="planning-crit-list" data-criteria-list>
-                {editingMilestone.definitionOfDone.length === 0 ? (
+                {criteriaRows.length === 0 ? (
                   <p className="t-body-sm text-muted">Belum ada kriteria.</p>
                 ) : (
-                  editingMilestone.definitionOfDone.map((criterion, index) => {
-                    const rowId = `${formId}-crit-${index}`;
+                  criteriaRows.map((row, index) => {
+                    const rowId = `${formId}-crit-${row.key}`;
                     return (
                       <div
-                        key={index}
+                        key={row.key}
                         className="planning-crit-row"
                         data-criteria-row
                       >
@@ -547,16 +569,17 @@ export function PlanningEditor({
                         </label>
                         <textarea
                           ref={(el) => {
-                            criteriaRefs.current[index] = el;
+                            if (el) criteriaInputRefs.current.set(row.key, el);
+                            else criteriaInputRefs.current.delete(row.key);
                           }}
                           id={rowId}
                           rows={2}
                           className={CONTROL}
-                          value={criterion}
+                          value={row.value}
                           disabled={busy}
                           placeholder="Contoh: Semua dokumen sudah diverifikasi"
                           onChange={(e) =>
-                            updateCriterion(index, e.target.value)
+                            updateCriterion(row.key, e.target.value)
                           }
                         />
                         <button
@@ -564,7 +587,7 @@ export function PlanningEditor({
                           className="planning-icon-btn planning-crit-remove"
                           aria-label={`Hapus kriteria ${index + 1}`}
                           disabled={busy}
-                          onClick={() => removeCriterion(index)}
+                          onClick={() => removeCriterion(row.key)}
                         >
                           <Close width={18} height={18} />
                         </button>

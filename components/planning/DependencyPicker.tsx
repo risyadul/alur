@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -39,8 +40,11 @@ export function DependencyPicker({
   const [query, setQuery] = useState("");
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const chipRemoveRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const chipRemoveRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const optionRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const pendingChipFocusRef = useRef<
+    { kind: "chip"; id: string } | { kind: "search" } | null
+  >(null);
 
   const tasksById = useMemo(
     () => new Map(plan.tasks.map((t) => [t.id, t])),
@@ -55,9 +59,45 @@ export function DependencyPicker({
     [draft.dependencies, tasksById],
   );
 
+  useEffect(() => {
+    const target = pendingChipFocusRef.current;
+    if (!target) return;
+    pendingChipFocusRef.current = null;
+    if (target.kind === "search") {
+      searchInputRef.current?.focus();
+    } else {
+      const btn = chipRemoveRefs.current.get(target.id);
+      if (btn) btn.focus();
+      else searchInputRef.current?.focus();
+    }
+  }, [selectedTasks]);
+
+  const depDraftSlice = useMemo<PlanningTask>(
+    () => ({
+      id: draft.id,
+      title: draft.title,
+      milestoneIds: draft.milestoneIds,
+      priority: draft.priority,
+      status: draft.status,
+      startDate: draft.startDate,
+      dueDate: draft.dueDate,
+      dependencies: draft.dependencies,
+    }),
+    [
+      draft.id,
+      draft.title,
+      draft.milestoneIds,
+      draft.priority,
+      draft.status,
+      draft.startDate,
+      draft.dueDate,
+      draft.dependencies,
+    ],
+  );
+
   const result = useMemo(
-    () => buildDependencyGroups(plan, draft, query, today),
-    [plan, draft, query, today],
+    () => buildDependencyGroups(plan, depDraftSlice, query, today),
+    [plan, depDraftSlice, query, today],
   );
 
   const flatCandidates = useMemo(
@@ -90,16 +130,17 @@ export function DependencyPicker({
 
   function removeChipAt(index: number, taskId: string) {
     if (disabled) return;
-    const next = draft.dependencies.filter((id) => id !== taskId);
-    onChangeDependencies(next);
-    window.requestAnimationFrame(() => {
-      if (next.length === 0) {
-        searchInputRef.current?.focus();
-        return;
-      }
-      const nextIndex = Math.min(index, next.length - 1);
-      chipRemoveRefs.current[nextIndex]?.focus();
-    });
+    const remainingSelected = selectedTasks.filter((t) => t.id !== taskId);
+    if (remainingSelected.length === 0) {
+      pendingChipFocusRef.current = { kind: "search" };
+    } else {
+      const nextChip =
+        remainingSelected[
+          Math.min(Math.max(index, 0), remainingSelected.length - 1)
+        ];
+      pendingChipFocusRef.current = { kind: "chip", id: nextChip.id };
+    }
+    onChangeDependencies(draft.dependencies.filter((id) => id !== taskId));
   }
 
   function moveActive(delta: 1 | -1) {
@@ -158,6 +199,16 @@ export function DependencyPicker({
         Tugas ini baru bisa dikerjakan setelah tugas yang dipilih selesai.
       </p>
 
+      {result.existingCycleWarning && (
+        <div
+          role="alert"
+          data-dep-existing-cycle
+          className="rounded-lg border-l-2 border-amber-rule bg-amber-soft px-3 py-2 text-xs leading-relaxed text-amber-ink"
+        >
+          {result.existingCycleWarning}
+        </div>
+      )}
+
       <div
         className="planning-dep-selected"
         data-dep-selected
@@ -177,7 +228,8 @@ export function DependencyPicker({
               <span className="planning-dep-chip-label">{task.title}</span>
               <button
                 ref={(el) => {
-                  chipRemoveRefs.current[index] = el;
+                  if (el) chipRemoveRefs.current.set(task.id, el);
+                  else chipRemoveRefs.current.delete(task.id);
                 }}
                 type="button"
                 className="planning-dep-chip-remove"

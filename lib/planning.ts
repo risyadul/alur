@@ -139,6 +139,7 @@ export function isCalendarDate(value: unknown): value is string {
   );
 }
 export function formatDate(date: string): string {
+  if (!isCalendarDate(date)) return "—";
   return new Intl.DateTimeFormat("id-ID", {
     day: "numeric",
     month: "short",
@@ -147,6 +148,7 @@ export function formatDate(date: string): string {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 export function formatShortDate(date: string): string {
+  if (!isCalendarDate(date)) return "—";
   return new Intl.DateTimeFormat("id-ID", {
     day: "numeric",
     month: "short",
@@ -154,6 +156,11 @@ export function formatShortDate(date: string): string {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 export function formatDateRange(start: string, end: string): string {
+  const validStart = isCalendarDate(start);
+  const validEnd = isCalendarDate(end);
+  if (!validStart && !validEnd) return "—";
+  if (!validStart) return `—–${formatDate(end)}`;
+  if (!validEnd) return `${formatDate(start)}–—`;
   if (start === end) return formatDate(start);
   if (start.slice(0, 4) !== end.slice(0, 4))
     return `${formatDate(start)}–${formatDate(end)}`;
@@ -503,7 +510,13 @@ export function taskLateDays(
   task: Pick<PlanningTask, "status" | "dueDate">,
   referenceDate: string = todayDate(),
 ): number {
-  if (task.status === "done") return 0;
+  if (
+    task.status === "done" ||
+    !isCalendarDate(task.dueDate) ||
+    !isCalendarDate(referenceDate)
+  ) {
+    return 0;
+  }
   const diff = dayNumber(referenceDate) - dayNumber(task.dueDate);
   return diff > 0 ? diff : 0;
 }
@@ -755,21 +768,11 @@ export function preparePlanningSave(
   return { ok: true, plan: reconciled.plan, resets: reconciled.resets };
 }
 
-/**
- * Check whether adding `candidateId` as a dependency of `draft` would introduce
- * a cycle, reusing `validatePlanning`, and return a plain Indonesian explanation.
- */
-export function dependencyCycleReason(
+function buildHypotheticalPlanForDependencies(
   plan: PlanningData,
   draft: PlanningTask,
-  candidateId: string,
-): string | null {
-  if (candidateId === draft.id) {
-    return "Tugas tidak bisa menunggu dirinya sendiri.";
-  }
-  const candidate = plan.tasks.find((t) => t.id === candidateId);
-  if (!candidate) return null;
-
+  dependencies: string[],
+): PlanningData | null {
   const validMilestoneIds = new Set(plan.milestones.map((m) => m.id));
   const fallbackMilestone = plan.milestones[0]?.id;
   if (!fallbackMilestone) return null;
@@ -791,10 +794,7 @@ export function dependencyCycleReason(
       : undefined;
 
   const nextDeps = Array.from(
-    new Set([
-      ...draft.dependencies.filter((id) => taskIds.has(id) && id !== draft.id),
-      candidateId,
-    ]),
+    new Set(dependencies.filter((id) => taskIds.has(id) && id !== draft.id)),
   );
 
   const sanitizedDraft: PlanningTask = {
@@ -819,11 +819,61 @@ export function dependencyCycleReason(
     ? plan.tasks.map((t) => (t.id === draft.id ? sanitizedDraft : t))
     : [...plan.tasks, sanitizedDraft];
 
-  const validation = validatePlanning({
+  return {
     ...plan,
     tasks: hypotheticalTasks,
-  });
+  };
+}
 
+/**
+ * Returns true when `draft`'s currently selected dependencies already form a
+ * cycle against `plan` (for example, when another client saved a reverse edge
+ * while the task sheet was open).
+ */
+export function hasExistingDraftCycle(
+  plan: PlanningData,
+  draft: PlanningTask,
+): boolean {
+  const baseline = buildHypotheticalPlanForDependencies(
+    plan,
+    draft,
+    draft.dependencies,
+  );
+  if (!baseline) return false;
+  return validatePlanning(baseline) === CYCLE_DEPENDENCY_ERROR;
+}
+
+export const EXISTING_DRAFT_CYCLE_WARNING =
+  "Ketergantungan yang dipilih saat ini membentuk siklus dengan pembaruan terbaru. Lepas salah satu tugas yang dipilih sebelum menyimpan.";
+
+/**
+ * Check whether adding `candidateId` as a dependency of `draft` would introduce
+ * a cycle, reusing `validatePlanning`, and return a plain Indonesian explanation.
+ * Returns `null` if `draft`'s own dependencies are already cyclic so unrelated
+ * candidates are never falsely blamed.
+ */
+export function dependencyCycleReason(
+  plan: PlanningData,
+  draft: PlanningTask,
+  candidateId: string,
+): string | null {
+  if (candidateId === draft.id) {
+    return "Tugas tidak bisa menunggu dirinya sendiri.";
+  }
+  const candidate = plan.tasks.find((t) => t.id === candidateId);
+  if (!candidate) return null;
+
+  if (hasExistingDraftCycle(plan, draft)) {
+    return null;
+  }
+
+  const hypotheticalPlan = buildHypotheticalPlanForDependencies(plan, draft, [
+    ...draft.dependencies,
+    candidateId,
+  ]);
+  if (!hypotheticalPlan) return null;
+
+  const validation = validatePlanning(hypotheticalPlan);
   if (validation !== CYCLE_DEPENDENCY_ERROR) {
     return null;
   }
@@ -834,7 +884,7 @@ export function dependencyCycleReason(
   }
 
   // Find a linking task along the path candidate -> ... -> draft for a clearer explanation.
-  const byId = new Map(hypotheticalTasks.map((t) => [t.id, t]));
+  const byId = new Map(hypotheticalPlan.tasks.map((t) => [t.id, t]));
   const queue: Array<{ id: string; via: string | null }> = candidate.dependencies
     .filter((id) => id !== draft.id)
     .map((id) => ({ id, via: id }));
@@ -883,6 +933,7 @@ export interface DependencyGroup {
 export interface DependencyGroupsResult {
   totalCandidates: number;
   matchedCount: number;
+  existingCycleWarning: string | null;
   groups: DependencyGroup[];
 }
 
@@ -900,9 +951,16 @@ export function buildDependencyGroups(
   const totalCandidates = otherTasks.length;
   const q = query.trim().toLowerCase();
   const refYear = referenceDate.slice(0, 4);
+  const draftAlreadyCyclic = hasExistingDraftCycle(plan, draft);
+  const existingCycleWarning = draftAlreadyCyclic
+    ? EXISTING_DRAFT_CYCLE_WARNING
+    : null;
 
   const milestoneIndexById = new Map(
     plan.milestones.map((m, idx) => [m.id, idx]),
+  );
+  const milestoneNameById = new Map(
+    plan.milestones.map((m) => [m.id, m.name.toLowerCase()]),
   );
 
   // Assign each task to its primary (first existing) milestone so options are never duplicated.
@@ -929,7 +987,9 @@ export function buildDependencyGroups(
         if (!q) return true;
         return (
           t.title.toLowerCase().includes(q) ||
-          milestone.name.toLowerCase().includes(q) ||
+          t.milestoneIds.some((id) =>
+            milestoneNameById.get(id)?.includes(q),
+          ) ||
           (t.assignee?.toLowerCase().includes(q) ?? false)
         );
       })
@@ -943,9 +1003,10 @@ export function buildDependencyGroups(
 
     const candidates: DependencyCandidate[] = matching.map((task) => {
       const selected = draft.dependencies.includes(task.id);
-      const cycleReason = selected
-        ? null
-        : dependencyCycleReason(plan, draft, task.id);
+      const cycleReason =
+        selected || draftAlreadyCyclic
+          ? null
+          : dependencyCycleReason(plan, draft, task.id);
       const dueText =
         task.dueDate.slice(0, 4) === refYear
           ? formatShortDate(task.dueDate)
@@ -970,7 +1031,7 @@ export function buildDependencyGroups(
     });
   });
 
-  return { totalCandidates, matchedCount, groups };
+  return { totalCandidates, matchedCount, existingCycleWarning, groups };
 }
 
 export type TaskMergeField =
