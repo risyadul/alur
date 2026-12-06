@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { computeMapLayout, MAP, stageKey } from "../lib/map-layout";
 import {
   addDays,
+  applyTargetDateChange,
   blockedBy,
   canApproveMilestone,
   defaultPlanningTab,
@@ -18,7 +19,9 @@ import {
   reconcileMilestoneApprovals,
   removeMilestone,
   removeTask,
+  resolveRetryPlan,
   resolveSavePillState,
+  saveFooterStatus,
   setTaskStatus,
   targetCountdown,
   toggleTaskCompletion,
@@ -599,7 +602,7 @@ describe("planning header and navigation helpers", () => {
     expect(formatShortDate("2027-05-22")).toBe("22 Mei");
   });
 
-  it("resolves save pill state across saving, error, memory fallback, and saved", () => {
+  it("resolves save pill and footer status consistently across saving, error, memory, and saved", () => {
     expect(
       resolveSavePillState({
         busy: true,
@@ -620,7 +623,7 @@ describe("planning header and navigation helpers", () => {
         saveFailed: false,
         storageStatus: "memory",
       }),
-    ).toBe("error");
+    ).toBe("memory");
     expect(
       resolveSavePillState({
         busy: false,
@@ -628,5 +631,63 @@ describe("planning header and navigation helpers", () => {
         storageStatus: "persisted",
       }),
     ).toBe("saved");
+
+    expect(saveFooterStatus({ pillState: "saving", isRealtime: true })).toEqual(
+      { text: "Menyimpan perubahan…", showCheck: false },
+    );
+    expect(saveFooterStatus({ pillState: "error", isRealtime: true })).toEqual({
+      text: "Perubahan belum tersimpan. Periksa koneksi lalu coba lagi.",
+      showCheck: false,
+    });
+    expect(
+      saveFooterStatus({ pillState: "memory", isRealtime: false }),
+    ).toEqual({
+      text: "Hanya tersimpan di sesi ini. Ekspor JSON untuk menyimpan salinan.",
+      showCheck: false,
+    });
+    expect(saveFooterStatus({ pillState: "saved", isRealtime: true })).toEqual({
+      text: "Disimpan di cloud",
+      showCheck: true,
+    });
+    expect(saveFooterStatus({ pillState: "saved", isRealtime: false })).toEqual(
+      { text: "Disimpan di perangkat ini", showCheck: true },
+    );
+  });
+
+  it("retries pending transforms against newer remote plans and refuses stale snapshots", () => {
+    const base = createWeddingPlanning("may");
+    const taskA = base.tasks[0].id;
+    const taskB = base.tasks[1].id;
+    const prevMap = new Map<string, TaskStatus>();
+
+    // Transform retry replays user edit onto a newer remote plan without losing remote edits
+    const remoteUpdated = setTaskStatus(base, taskB, "done");
+    const retried = resolveRetryPlan(remoteUpdated, {
+      kind: "transform",
+      source: "inline",
+      apply: (current) => toggleTaskCompletion(current, taskA, true, prevMap),
+    });
+    expect(retried).not.toBeNull();
+    expect(retried!.tasks.find((t) => t.id === taskA)?.status).toBe("done");
+    expect(retried!.tasks.find((t) => t.id === taskB)?.status).toBe("done");
+
+    // Snapshot retry succeeds when plan has not changed remotely
+    const localEdit = applyTargetDateChange(base, "2027-10-16", undefined);
+    const sameBaseRetry = resolveRetryPlan(base, {
+      kind: "snapshot",
+      source: "inline",
+      basePlan: base,
+      nextPlan: localEdit,
+    });
+    expect(sameBaseRetry?.targetDate).toBe("2027-10-16");
+
+    // Snapshot retry refuses to overwrite a newer remote plan
+    const staleRetry = resolveRetryPlan(remoteUpdated, {
+      kind: "snapshot",
+      source: "inline",
+      basePlan: base,
+      nextPlan: localEdit,
+    });
+    expect(staleRetry).toBeNull();
   });
 });

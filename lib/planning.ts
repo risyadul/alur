@@ -7,7 +7,7 @@ export type PlanningTab =
   | "mingguan"
   | "timeline"
   | "peta";
-export type SavePillState = "saved" | "saving" | "error";
+export type SavePillState = "saved" | "saving" | "error" | "memory";
 export type TaskStatus = "todo" | "in_progress" | "done";
 export type Priority = "P0" | "P1";
 export interface TaskDates {
@@ -608,8 +608,77 @@ export function resolveSavePillState(input: {
   storageStatus: "persisted" | "memory";
 }): SavePillState {
   if (input.busy) return "saving";
-  if (input.saveFailed || input.storageStatus === "memory") return "error";
+  if (input.saveFailed) return "error";
+  if (input.storageStatus === "memory") return "memory";
   return "saved";
+}
+
+export function saveFooterStatus(input: {
+  pillState: SavePillState;
+  isRealtime: boolean;
+}): { text: string; showCheck: boolean } {
+  if (input.pillState === "saving") {
+    return { text: "Menyimpan perubahan…", showCheck: false };
+  }
+  if (input.pillState === "error") {
+    return {
+      text: "Perubahan belum tersimpan. Periksa koneksi lalu coba lagi.",
+      showCheck: false,
+    };
+  }
+  if (input.pillState === "memory") {
+    return {
+      text: "Hanya tersimpan di sesi ini. Ekspor JSON untuk menyimpan salinan.",
+      showCheck: false,
+    };
+  }
+  return {
+    text: input.isRealtime ? "Disimpan di cloud" : "Disimpan di perangkat ini",
+    showCheck: true,
+  };
+}
+
+export function applyTargetDateChange(
+  plan: PlanningData,
+  targetDate: string,
+  matchedScenarioId: ScenarioId | undefined,
+): PlanningData {
+  const next: PlanningData = { ...plan, targetDate };
+  if (matchedScenarioId) next.scenarioId = matchedScenarioId;
+  else delete next.scenarioId;
+  return next;
+}
+
+export type PendingSaveRetry =
+  | {
+      kind: "transform";
+      source: "inline" | "target-modal" | "scenario-modal";
+      apply: (current: PlanningData) => PlanningData;
+    }
+  | {
+      kind: "snapshot";
+      source: "inline" | "target-modal" | "scenario-modal";
+      basePlan: PlanningData;
+      nextPlan: PlanningData;
+    };
+
+/**
+ * Resolve a pending failed save against the latest `currentPlan`:
+ * - Transforms replay the user's edit onto `currentPlan` so newer remote edits are preserved.
+ * - Full-plan snapshots retry only if `currentPlan` still matches `basePlan`; otherwise
+ *   return `null` instead of overwriting newer remote data.
+ */
+export function resolveRetryPlan(
+  currentPlan: PlanningData,
+  pending: PendingSaveRetry,
+): PlanningData | null {
+  if (pending.kind === "transform") {
+    return pending.apply(currentPlan);
+  }
+  if (JSON.stringify(currentPlan) !== JSON.stringify(pending.basePlan)) {
+    return null;
+  }
+  return pending.nextPlan;
 }
 
 export function planningStages(plan: PlanningData): Stage[] {
