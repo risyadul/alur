@@ -110,6 +110,7 @@
   min-width: 4px;
 }
 .planning-actions {
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -503,7 +504,6 @@
   display: flex;
   gap: 2px;
   min-width: max-content;
-  padding-right: 28px;
 }
 .planning-tab {
   min-height: 48px;
@@ -1474,9 +1474,6 @@ summary::-webkit-details-marker {
   }
   .planning-progress {
     flex: 1 1 200px;
-  }
-  .planning-tabs {
-    padding-right: 0;
   }
   .planning-tab {
     padding: 0 18px;
