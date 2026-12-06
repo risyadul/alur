@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { PlanningView } from "@/components/planning/PlanningView";
-import { setTaskStatus, type PlanningData } from "@/lib/planning";
+import { removeTask, setTaskStatus, type PlanningData } from "@/lib/planning";
 import { createWeddingPlanning } from "@/lib/planning-template";
 import type { PlanningFlow } from "@/lib/types";
 
 interface HarnessApi {
   setShouldFail: (shouldFail: boolean) => void;
   applyRemoteTaskDone: (taskId: string) => void;
+  applyRemoteTaskDelete: (taskId: string) => void;
   getSavedPlans: () => PlanningData[];
   getPlan: () => PlanningData;
 }
@@ -50,6 +51,12 @@ export function PlanningHarnessClient() {
         setFlow((prev) => ({
           ...prev,
           planning: setTaskStatus(prev.planning, taskId, "done"),
+        }));
+      },
+      applyRemoteTaskDelete: (taskId: string) => {
+        setFlow((prev) => ({
+          ...prev,
+          planning: removeTask(prev.planning, taskId),
         }));
       },
       getSavedPlans: () => savedPlansRef.current,

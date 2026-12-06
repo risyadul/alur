@@ -25,6 +25,7 @@ import {
   planningCounts,
   planningStages,
   progress,
+  rebaseTaskDraft,
   reconcileMilestoneApprovals,
   removeMilestone,
   removeTask,
@@ -1095,6 +1096,155 @@ describe("planning header and navigation helpers", () => {
         expect(added.title).toBe("Konfirmasi katering");
         expect(added.assignee).toBe("Fikri");
       }
+
+      // 5. User changes status while another field changed remotely -> sets completedAt and preserves remote edit;
+      //    reopening a done task clears completedAt and resets milestone manuallyApproved
+      const remoteAssigneeChanged: typeof basePlan = {
+        ...basePlan,
+        tasks: basePlan.tasks.map((t) =>
+          t.id === "shared-1" ? { ...t, assignee: "Ibu Nadia" } : t,
+        ),
+      };
+      const userMarkedDone = mergeEditedTask(
+        remoteAssigneeChanged,
+        baseTask,
+        { ...baseTask, status: "done" },
+        true,
+      );
+      expect(userMarkedDone.ok).toBe(true);
+      if (userMarkedDone.ok) {
+        const doneTask = userMarkedDone.plan.tasks.find(
+          (t) => t.id === "shared-1",
+        )!;
+        expect(doneTask.status).toBe("done");
+        expect(doneTask.completedAt).toBeTruthy();
+        expect(doneTask.assignee).toBe("Ibu Nadia");
+      }
+
+      // Reopen a done task on an approved milestone while remote edited notes -> clears completedAt & resets approval
+      const allM2Done = basePlan.tasks.reduce(
+        (acc, t) =>
+          t.milestoneIds.includes("M2")
+            ? setTaskStatus(acc, t.id, "done")
+            : acc,
+        basePlan,
+      );
+      const approvedM2: typeof basePlan = {
+        ...allM2Done,
+        milestones: allM2Done.milestones.map((m) =>
+          m.id === "M2" ? { ...m, manuallyApproved: true } : m,
+        ),
+      };
+      const doneShared1 = approvedM2.tasks.find((t) => t.id === "shared-1")!;
+      const approvedWithRemoteNote: typeof basePlan = {
+        ...approvedM2,
+        tasks: approvedM2.tasks.map((t) =>
+          t.id === "shared-1" ? { ...t, notes: "Catatan dari perangkat lain" } : t,
+        ),
+      };
+      const reopened = mergeEditedTask(
+        approvedWithRemoteNote,
+        doneShared1,
+        { ...doneShared1, status: "in_progress" },
+        true,
+      );
+      expect(reopened.ok).toBe(true);
+      if (reopened.ok) {
+        const reopenedTask = reopened.plan.tasks.find(
+          (t) => t.id === "shared-1",
+        )!;
+        expect(reopenedTask.status).toBe("in_progress");
+        expect(reopenedTask.completedAt).toBeUndefined();
+        expect(reopenedTask.notes).toBe("Catatan dari perangkat lain");
+        expect(
+          reopened.plan.milestones.find((m) => m.id === "M2")?.manuallyApproved,
+        ).toBe(false);
+      }
+
+      // 6. scenarioDates rewrite only when user edits dates, preserving other scenarios & untouched remote edits
+      const userEditedDue = mergeEditedTask(
+        remoteAssigneeChanged,
+        baseTask,
+        { ...baseTask, dueDate: "2026-11-18" },
+        true,
+      );
+      expect(userEditedDue.ok).toBe(true);
+      if (userEditedDue.ok) {
+        const updated = userEditedDue.plan.tasks.find(
+          (t) => t.id === "shared-1",
+        )!;
+        expect(updated.dueDate).toBe("2026-11-18");
+        expect(updated.scenarioDates?.may.dueDate).toBe("2026-11-18");
+        expect(updated.scenarioDates?.march).toEqual(
+          original.scenarioDates?.march,
+        );
+        expect(updated.assignee).toBe("Ibu Nadia");
+      }
+
+      // 7. Equal concurrent changes on the same field do NOT report a conflict
+      const equalConcurrent = mergeEditedTask(
+        remotelyCompletedPlan,
+        baseTask,
+        { ...baseTask, status: "done" },
+        true,
+      );
+      expect(equalConcurrent.ok).toBe(true);
+      if (equalConcurrent.ok) {
+        expect(
+          equalConcurrent.plan.tasks.find((t) => t.id === "shared-1")?.status,
+        ).toBe("done");
+      }
+
+      // 8. milestoneIds compared as a set: reordering ["M1", "M2"] -> ["M2", "M1"] is NOT treated as an edit
+      const multiMsBasePlan: typeof basePlan = {
+        ...basePlan,
+        tasks: basePlan.tasks.map((t) =>
+          t.id === "shared-1" ? { ...t, milestoneIds: ["M1", "M2"] } : t,
+        ),
+      };
+      const multiMsBase = multiMsBasePlan.tasks.find(
+        (t) => t.id === "shared-1",
+      )!;
+      const remoteAddedM3: typeof basePlan = {
+        ...multiMsBasePlan,
+        tasks: multiMsBasePlan.tasks.map((t) =>
+          t.id === "shared-1" ? { ...t, milestoneIds: ["M1", "M2", "M3"] } : t,
+        ),
+      };
+      const reorderedOnly = mergeEditedTask(
+        remoteAddedM3,
+        multiMsBase,
+        { ...multiMsBase, milestoneIds: ["M2", "M1"], assignee: "Nadia" },
+        true,
+      );
+      expect(reorderedOnly.ok).toBe(true);
+      if (reorderedOnly.ok) {
+        const saved = reorderedOnly.plan.tasks.find(
+          (t) => t.id === "shared-1",
+        )!;
+        expect(saved.milestoneIds).toEqual(["M1", "M2", "M3"]);
+        expect(saved.assignee).toBe("Nadia");
+      }
+
+      // 9. rebaseTaskDraft preserves user's non-conflicting edits while taking remote values for conflicts
+      const latestAfterRemote = remotelyCompletedPlan.tasks.find(
+        (t) => t.id === "shared-1",
+      )!;
+      const userDraftWithNotesAndConflict = {
+        ...baseTask,
+        status: "in_progress" as const,
+        notes: "Catatan panjang yang tidak boleh hilang",
+        assignee: "Nadia",
+      };
+      const rebased = rebaseTaskDraft(
+        latestAfterRemote,
+        baseTask,
+        userDraftWithNotesAndConflict,
+      );
+      expect(rebased.status).toBe("done");
+      expect(rebased.completedAt).toBe(latestAfterRemote.completedAt);
+      expect(rebased.notes).toBe("Catatan panjang yang tidak boleh hilang");
+      expect(rebased.assignee).toBe("Nadia");
     });
   });
 });

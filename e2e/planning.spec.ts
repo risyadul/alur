@@ -1262,6 +1262,8 @@ test.describe("Planning localStorage harness", () => {
                   dependencies: [],
                   expectedOutput:
                     "Daftar lengkap seluruh peserta pertemuan keluarga inti maupun keluarga besar beserta catatan kebutuhan khususnya",
+                  notes:
+                    "Catatan penting: konfirmasi kehadiran kedua keluarga inti sebelum rapat",
                 },
                 {
                   id: "t-late-waiting",
@@ -1404,16 +1406,29 @@ test.describe("Planning localStorage harness", () => {
     expect(ringkasanLateStyle.shadow).toContain(AMBER_RULE);
     expect(ringkasanLateStyle.dueColor).toBe(AMBER_INK);
 
-    // Long Hasil text is truncated visually, has hover title, and expands inline via keyboard/tap with aria-expanded
+    // Long Hasil and Catatan text keep full content in accessible name (no overriding aria-label),
+    // have hover title, and expand inline via keyboard/tap with aria-expanded
     const ringkasanUnassignedRow = page.locator(
       '[data-task-row][data-task-id="t-late-unassigned"]',
     );
-    const outputEl = ringkasanUnassignedRow.locator("[data-task-output]");
-    await expect(outputEl).toHaveAttribute(
-      "title",
-      "Daftar lengkap seluruh peserta pertemuan keluarga inti maupun keluarga besar beserta catatan kebutuhan khususnya",
-    );
+    const fullHasil =
+      "Daftar lengkap seluruh peserta pertemuan keluarga inti maupun keluarga besar beserta catatan kebutuhan khususnya";
+    const fullCatatan =
+      "Catatan penting: konfirmasi kehadiran kedua keluarga inti sebelum rapat";
+    const outputEl = ringkasanUnassignedRow.getByRole("button", {
+      name: `Hasil: ${fullHasil}`,
+      exact: true,
+    });
+    const notesEl = ringkasanUnassignedRow.getByRole("button", {
+      name: `Catatan: ${fullCatatan}`,
+      exact: true,
+    });
+    await expect(outputEl).toBeVisible();
+    await expect(notesEl).toBeVisible();
+    await expect(outputEl).toHaveAttribute("title", fullHasil);
+    await expect(notesEl).toHaveAttribute("title", fullCatatan);
     await expect(outputEl).toHaveAttribute("aria-expanded", "false");
+    await expect(notesEl).toHaveAttribute("aria-expanded", "false");
     const outputBox = await outputEl.boundingBox();
     expect(outputBox).not.toBeNull();
     expect(outputBox!.height).toBeGreaterThanOrEqual(44);
@@ -1430,7 +1445,7 @@ test.describe("Planning localStorage harness", () => {
       textOverflow: "ellipsis",
       whiteSpace: "nowrap",
     });
-    // Keyboard Enter expands inline; clicking collapses back
+    // Keyboard Enter expands inline while preserving the accessible name; clicking collapses back
     await outputEl.focus();
     await expect(outputEl).toBeFocused();
     await page.keyboard.press("Enter");
@@ -1441,6 +1456,10 @@ test.describe("Planning localStorage harness", () => {
     expect(expandedWhiteSpace).toBe("normal");
     await outputEl.click();
     await expect(outputEl).toHaveAttribute("aria-expanded", "false");
+    await notesEl.click();
+    await expect(notesEl).toHaveAttribute("aria-expanded", "true");
+    await notesEl.click();
+    await expect(notesEl).toHaveAttribute("aria-expanded", "false");
 
     // Ghost "+ Penanggung jawab" chip is keyboard reachable, >=44px tall, and opens & focuses Penanggung jawab
     const ghostBtn = ringkasanUnassignedRow.getByRole("button", {
@@ -1851,12 +1870,16 @@ test.describe("Planning localStorage harness", () => {
     expect(afterDisjoint?.assignee).toBe("Nadia");
     expect(afterDisjoint?.status).toBe("done");
 
-    // Case B: open Task Sheet on shared-2, complete shared-2 remotely, change Status in the sheet -> conflict warning, no overwrite
+    // Case B: open Task Sheet on shared-2, edit BOTH Status (conflicts) and Catatan (non-conflicting),
+    // complete shared-2 remotely -> conflict warning, and "Muat data terbaru" preserves Catatan while updating Status
     const shared2Row = page.locator('[data-task-row][data-task-id="shared-2"]');
     await shared2Row.getByRole("button", { name: /Ubah tugas:/ }).click();
     const sheetB = page.getByRole("dialog", { name: "Ubah tugas" });
     await sheetB.locator("details.planning-extra-fields > summary").click();
     await sheetB.getByLabel("Status").selectOption("in_progress");
+    await sheetB
+      .getByLabel("Catatan")
+      .fill("Catatan panjang pengguna yang harus dipertahankan");
 
     await page.evaluate(() => {
       window.__planningHarness!.applyRemoteTaskDone("shared-2");
@@ -1864,9 +1887,9 @@ test.describe("Planning localStorage harness", () => {
 
     await sheetB.getByRole("button", { name: "Simpan" }).click();
     await expect(sheetB).toBeVisible();
-    await expect(
-      sheetB.getByRole("alert"),
-    ).toContainText(/Perubahan pada Status bentrok/i);
+    await expect(sheetB.getByRole("alert")).toContainText(
+      /Perubahan pada Status bentrok/i,
+    );
 
     const afterConflict = await page.evaluate(() =>
       window.__planningHarness!
@@ -1875,11 +1898,74 @@ test.describe("Planning localStorage harness", () => {
     );
     expect(afterConflict?.status).toBe("done");
 
-    // Clicking "Muat data terbaru" refreshes the form with remote status and clears the alert
+    // "Muat data terbaru" takes remote Status ("done") while keeping the user's non-conflicting Catatan
     await sheetB.getByRole("button", { name: "Muat data terbaru" }).click();
     await expect(sheetB.getByRole("alert")).toHaveCount(0);
     await expect(sheetB.getByLabel("Status")).toHaveValue("done");
-    await sheetB.getByRole("button", { name: "Batal" }).click();
+    await expect(sheetB.getByLabel("Catatan")).toHaveValue(
+      "Catatan panjang pengguna yang harus dipertahankan",
+    );
+    await sheetB.getByRole("button", { name: "Simpan" }).click();
     await expect(sheetB).toBeHidden();
+    const afterRebasedSave = await page.evaluate(() =>
+      window.__planningHarness!
+        .getPlan()
+        .tasks.find((t) => t.id === "shared-2"),
+    );
+    expect(afterRebasedSave?.status).toBe("done");
+    expect(afterRebasedSave?.notes).toBe(
+      "Catatan panjang pengguna yang harus dipertahankan",
+    );
+
+    // Case C: task deleted elsewhere while sheet is open keeps "Ubah tugas" title, alerts user,
+    // and offers saving as a new task or closing cleanly
+    const shared3Row = page.locator('[data-task-row][data-task-id="shared-3"]');
+    await shared3Row.getByRole("button", { name: /Ubah tugas:/ }).click();
+    const sheetC = page.getByRole("dialog", { name: "Ubah tugas" });
+    await sheetC.getByLabel("Judul tugas").fill("Mulai Buku (salinan baru)");
+
+    await page.evaluate(() => {
+      window.__planningHarness!.applyRemoteTaskDelete("shared-3");
+    });
+
+    // Title must stay "Ubah tugas" (NOT flip to "Tambah tugas")
+    await expect(
+      sheetC.getByRole("heading", { name: "Ubah tugas", exact: true }),
+    ).toBeVisible();
+    await expect(sheetC.getByRole("alert")).toContainText(/dihapus/i);
+    await expect(
+      sheetC.getByRole("button", { name: "Tutup", exact: true }),
+    ).toBeVisible();
+    await sheetC
+      .getByRole("button", { name: "Simpan sebagai tugas baru" })
+      .click();
+    await expect(sheetC).toBeHidden();
+
+    const savedCopy = await page.evaluate(() =>
+      window.__planningHarness!
+        .getPlan()
+        .tasks.find((t) => t.title === "Mulai Buku (salinan baru)"),
+    );
+    expect(savedCopy).toBeTruthy();
+    expect(savedCopy?.id).not.toBe("shared-3");
+
+    // Closing instead of saving as new leaves the deleted task deleted
+    const shared4Row = page.locator('[data-task-row][data-task-id="shared-4"]');
+    await shared4Row.getByRole("button", { name: /Ubah tugas:/ }).click();
+    const sheetD = page.getByRole("dialog", { name: "Ubah tugas" });
+    await page.evaluate(() => {
+      window.__planningHarness!.applyRemoteTaskDelete("shared-4");
+    });
+    await expect(
+      sheetD.getByRole("heading", { name: "Ubah tugas", exact: true }),
+    ).toBeVisible();
+    await sheetD.getByRole("button", { name: "Tutup", exact: true }).click();
+    await expect(sheetD).toBeHidden();
+    const stillDeleted = await page.evaluate(() =>
+      window.__planningHarness!
+        .getPlan()
+        .tasks.some((t) => t.id === "shared-4"),
+    );
+    expect(stillDeleted).toBe(false);
   });
 });
