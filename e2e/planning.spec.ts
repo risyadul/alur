@@ -638,8 +638,11 @@ test.describe("Planning localStorage harness", () => {
     await expect(
       tablist.getByRole("tab", { name: "Ringkasan" }),
     ).toHaveAttribute("aria-selected", "true");
+    // Main landmark is preserved alongside role="tabpanel" inside it
+    const mainLandmark = page.getByRole("main");
+    await expect(mainLandmark).toBeVisible();
     await expect(
-      page.getByRole("tabpanel", { name: "Ringkasan" }),
+      mainLandmark.getByRole("tabpanel", { name: "Ringkasan" }),
     ).toBeVisible();
 
     // 2. Full keyboard navigation: ArrowRight, ArrowLeft, End, Home + wrap
@@ -658,11 +661,19 @@ test.describe("Planning localStorage harness", () => {
       "true",
     );
     await expect(tablist.getByRole("tab", { name: "Peta" })).toBeFocused();
-    // Save pill remains visible even on Peta
+    // Save pill and full header stay visible on Peta with a roomy canvas
     await expect(page.locator(".planning-save-pill")).toBeVisible();
     await expect(page.locator(".planning-save-pill")).toContainText(
       "Tersimpan",
     );
+    await expect(page.locator(".planning-purpose")).toBeVisible();
+    await expect(page.locator(".planning-target-btn")).toBeVisible();
+    await expect(page.getByRole("group", { name: "Skenario" })).toBeVisible();
+    await expect(page.locator(".planning-counts")).toBeVisible();
+    await expect(page.locator(".planning-progress")).toBeVisible();
+    const petaBox = await page.locator(".map-viewport").boundingBox();
+    expect(petaBox).not.toBeNull();
+    expect(petaBox!.height).toBeGreaterThanOrEqual(450);
 
     // Wrap right from Peta -> Ringkasan
     await page.keyboard.press("ArrowRight");
@@ -705,6 +716,10 @@ test.describe("Planning localStorage harness", () => {
       scenarioGroup.getByRole("button", { name: "Tanggal lain…" }),
     ).toHaveAttribute("aria-pressed", "false");
 
+    // Clicking the already-active scenario gives feedback instead of silent no-op
+    await scenarioGroup.getByRole("button", { name: "Mei" }).click();
+    await expect(page.getByText("Skenario ini sudah aktif.")).toBeVisible();
+
     // Custom date via Tanggal lain… marks custom button active
     await scenarioGroup.getByRole("button", { name: "Tanggal lain…" }).click();
     const targetDialog = page.getByRole("dialog");
@@ -745,7 +760,14 @@ test.describe("Planning localStorage harness", () => {
     await expect(desktopMenu).toBeHidden();
     await expect(page.getByRole("button", { name: "Lainnya" })).toBeFocused();
 
-    // 5. Save pill transitions to error state with Coba lagi when storage fails, and recovers on retry
+    // Moving focus out of Lainnya via Tab closes the menu
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    await expect(desktopMenu).toBeVisible();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(desktopMenu).toBeHidden();
+
+    // 5. Save pill shows honest memory-only state pointing to Ekspor JSON (no dead-end retry) and matches footer
     await page.evaluate(() => {
       const orig = Storage.prototype.setItem;
       (window as unknown as { __origSetItem?: typeof orig }).__origSetItem =
@@ -754,26 +776,41 @@ test.describe("Planning localStorage harness", () => {
         throw new DOMException("Quota exceeded", "QuotaExceededError");
       };
     });
-    await page.locator(".planning-next-tasks input[type='checkbox']").first().click();
+    await page
+      .locator(".planning-next-tasks input[type='checkbox']")
+      .first()
+      .click();
     const savePill = page.locator(".planning-save-pill");
-    await expect(savePill).toHaveAttribute("data-state", "error");
-    await expect(savePill).toContainText("Gagal menyimpan");
-    const retryBtn = savePill.getByRole("button", { name: "Coba lagi" });
-    await expect(retryBtn).toBeVisible();
-    const retryBox = await retryBtn.boundingBox();
-    expect(retryBox).not.toBeNull();
-    expect(retryBox!.height).toBeGreaterThanOrEqual(44);
+    await expect(savePill).toHaveAttribute("data-state", "memory");
+    await expect(savePill).toContainText("Hanya di sesi ini");
+    await expect(savePill.getByRole("button", { name: "Coba lagi" })).toHaveCount(
+      0,
+    );
+    const exportPillBtn = savePill.getByRole("button", { name: "Ekspor JSON" });
+    await expect(exportPillBtn).toBeVisible();
+    const exportBox = await exportPillBtn.boundingBox();
+    expect(exportBox).not.toBeNull();
+    expect(exportBox!.height).toBeGreaterThanOrEqual(44);
+    await expect(page.locator(".planning-save-status")).toContainText(
+      "Hanya tersimpan di sesi ini",
+    );
 
-    // Restore storage and retry save via Coba lagi
+    // Restore storage; next edit persists cleanly and pill + footer both return to saved
     await page.evaluate(() => {
       const orig = (
         window as unknown as { __origSetItem?: typeof Storage.prototype.setItem }
       ).__origSetItem;
       if (orig) Storage.prototype.setItem = orig;
     });
-    await retryBtn.click();
+    await page
+      .locator(".planning-next-tasks input[type='checkbox']")
+      .first()
+      .click();
     await expect(savePill).toHaveAttribute("data-state", "saved");
     await expect(savePill).toContainText("Tersimpan");
+    await expect(page.locator(".planning-save-status")).toContainText(
+      "Disimpan di perangkat ini",
+    );
 
     // 6. Empty plan opens on Susun with Target selesai and 0 counts
     await page.getByRole("button", { name: "Kembali ke semua alur" }).click();
@@ -834,7 +871,7 @@ test.describe("Planning localStorage harness", () => {
     expect(scrollInfo.scrollWidth).toBeGreaterThan(scrollInfo.clientWidth);
     expect(scrollInfo.fade).toBe("right");
 
-    // Pressing End jumps to Peta and scrolls the tab strip
+    // Pressing End jumps to Peta, scrolls the tab strip, and keeps the full header visible
     const ringkasanTab = page.getByRole("tab", { name: "Ringkasan" });
     await ringkasanTab.focus();
     await page.keyboard.press("End");
@@ -846,10 +883,34 @@ test.describe("Planning localStorage harness", () => {
       return { scrollLeft: el.scrollLeft, fade: el.dataset.fade };
     });
     expect(afterScroll.scrollLeft).toBeGreaterThan(0);
-    expect(["left", "both"]).toContain(afterScroll.fade);
+    expect(afterScroll.fade).toBe("left");
+    await expect(page.locator(".planning-purpose")).toBeVisible();
+    await expect(page.locator(".planning-target-btn")).toBeVisible();
+    await expect(page.getByRole("group", { name: "Skenario" })).toBeVisible();
+    await expect(page.locator(".planning-counts")).toBeVisible();
+    await expect(page.locator(".planning-progress")).toBeVisible();
+    const mobilePetaBox = await page.locator(".map-viewport").boundingBox();
+    expect(mobilePetaBox).not.toBeNull();
+    expect(mobilePetaBox!.height).toBeGreaterThanOrEqual(450);
+
+    // Switching tabs after scrolling deep down resets scroll to the top of the tab content
+    await page.getByRole("tab", { name: "Mingguan" }).click();
+    const tabBarTop = await page.evaluate(() => {
+      const header = document.querySelector<HTMLElement>(
+        ".planning-page-header",
+      )!;
+      return Math.round(header.getBoundingClientRect().bottom + window.scrollY);
+    });
+    await page.evaluate(() => window.scrollTo(0, 1400));
+    const scrolledY = await page.evaluate(() => window.scrollY);
+    expect(scrolledY).toBeGreaterThan(tabBarTop + 200);
+    await page.getByRole("tab", { name: "Susun" }).click();
+    const resetY = await page.evaluate(() => window.scrollY);
+    expect(resetY).toBeLessThanOrEqual(tabBarTop + 2);
 
     // Return to Ringkasan and verify Ubah alur is in Lainnya on mobile only
-    await page.keyboard.press("Home");
+    await page.getByRole("tab", { name: "Ringkasan" }).click();
+    await page.evaluate(() => window.scrollTo(0, 0));
     await expect(
       page
         .locator(".planning-topbar")
@@ -886,7 +947,7 @@ test.describe("Planning localStorage harness", () => {
     });
     expect(tooSmall).toEqual([]);
 
-    // Even in error save pill state, no horizontal page overflow at 390px
+    // Even in memory-only save pill state, no horizontal page overflow at 390px
     await page.evaluate(() => {
       Storage.prototype.setItem = function () {
         throw new DOMException("Quota exceeded", "QuotaExceededError");
@@ -895,11 +956,21 @@ test.describe("Planning localStorage harness", () => {
     await page.locator(".planning-next-tasks input[type='checkbox']").first().click();
     await expect(page.locator(".planning-save-pill")).toHaveAttribute(
       "data-state",
-      "error",
+      "memory",
     );
-    const errorOverflow = await page.evaluate(
+    const memoryOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth,
     );
-    expect(errorOverflow).toBeLessThanOrEqual(0);
+    expect(memoryOverflow).toBeLessThanOrEqual(0);
+
+    // Short viewport (740x360) must not jump vertically on initial mount
+    const currentUrl = page.url();
+    await page.setViewportSize({ width: 740, height: 360 });
+    await page.goto(currentUrl, { waitUntil: "networkidle" });
+    await expect(
+      page.getByRole("heading", { name: "Menuju Pernikahan" }),
+    ).toBeVisible();
+    const mountScrollY = await page.evaluate(() => window.scrollY);
+    expect(mountScrollY).toBe(0);
   });
 });
