@@ -1,23 +1,37 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createId } from "@/lib/id";
 import {
   canApproveMilestone,
+  defaultMilestoneDateRange,
+  formatDateRange,
+  isCalendarDate,
+  normalizeMilestoneForSave,
   removeMilestone,
-  todayDate,
+  resolveDeleteFailureMessage,
   validatePlanning,
   type PlanningData,
   type PlanningMilestone,
   type PlanningTask,
+  type SavePlanningResult,
 } from "@/lib/planning";
 import { Button } from "@/components/ui/Button";
 import { PlanningDateField } from "./PlanningDateField";
 import { Sheet } from "@/components/ui/Sheet";
-import { Check, ChevronDown, Pencil, Plus } from "@/components/ui/icons";
+import {
+  Check,
+  ChevronDown,
+  Close,
+  Pencil,
+  Plus,
+} from "@/components/ui/icons";
 import { CONTROL, PlanningField } from "./PlanningFields";
 import { MilestoneHeader } from "./MilestoneHeader";
 import { TaskList, type TaskEditOptions } from "./TaskRow";
 
-export type SavePlanning = (plan: PlanningData) => Promise<boolean>;
+export type SavePlanning = (
+  plan: PlanningData,
+  options?: { inSheet?: boolean },
+) => Promise<SavePlanningResult>;
 
 export function PlanningEditor({
   plan,
@@ -44,10 +58,30 @@ export function PlanningEditor({
   onToggleMilestoneOpen?: (milestoneId: string, open: boolean) => void;
   focusedMilestone?: { id: string; seq: number } | null;
 }) {
+  const formId = useId();
   const [editingMilestone, setEditingMilestone] =
     useState<PlanningMilestone | null>(null);
+  const [criteriaRows, setCriteriaRows] = useState<
+    Array<{ key: string; value: string }>
+  >([]);
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const criteriaInputRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
+  const addCriteriaBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingCriteriaFocusRef = useRef<
+    { kind: "row"; key: string } | { kind: "add" } | null
+  >(null);
+
+  useEffect(() => {
+    const target = pendingCriteriaFocusRef.current;
+    if (!target) return;
+    pendingCriteriaFocusRef.current = null;
+    if (target.kind === "add") {
+      addCriteriaBtnRef.current?.focus();
+    } else {
+      criteriaInputRefs.current.get(target.key)?.focus();
+    }
+  }, [criteriaRows]);
 
   useEffect(() => {
     if (!focusedMilestone) return;
@@ -60,11 +94,19 @@ export function PlanningEditor({
 
   const openMilestone = (next: PlanningMilestone) => {
     setEditingMilestone(next);
+    setCriteriaRows(
+      next.definitionOfDone.map((value) => ({ key: createId(), value })),
+    );
+    pendingCriteriaFocusRef.current = null;
     setError("");
     setDeleting(false);
   };
   const close = () => {
-    if (!busy) setEditingMilestone(null);
+    if (!busy) {
+      pendingCriteriaFocusRef.current = null;
+      setEditingMilestone(null);
+      setCriteriaRows([]);
+    }
   };
   function addTask(milestone: PlanningMilestone) {
     onEditTask(
@@ -80,19 +122,18 @@ export function PlanningEditor({
       { focusField: "title" },
     );
   }
-  const existing =
-    editingMilestone !== null &&
-    plan.milestones.some((v) => v.id === editingMilestone.id);
+  const existingIndex =
+    editingMilestone !== null
+      ? plan.milestones.findIndex((v) => v.id === editingMilestone.id)
+      : -1;
+  const existing = existingIndex >= 0;
 
   async function saveMilestone() {
     if (!editingMilestone) return;
-    const value: PlanningMilestone = {
+    const value = normalizeMilestoneForSave({
       ...editingMilestone,
-      name: editingMilestone.name.trim(),
-      definitionOfDone: editingMilestone.definitionOfDone
-        .map((d) => d.trim())
-        .filter(Boolean),
-    };
+      definitionOfDone: criteriaRows.map((row) => row.value),
+    });
     const original = plan.milestones.find((m) => m.id === value.id);
     if (
       original &&
@@ -112,13 +153,15 @@ export function PlanningEditor({
       setError(validation);
       return;
     }
-    if (await onSave(next)) {
+    const result = await onSave(next, { inSheet: true });
+    if (result.ok) {
       if (!existing) {
         onToggleMilestoneOpen?.(editingMilestone.id, true);
       }
       setEditingMilestone(null);
+      setCriteriaRows([]);
     } else {
-      setError("Perubahan belum tersimpan. Periksa koneksi dan coba lagi.");
+      setError(result.message);
     }
   }
 
@@ -126,11 +169,40 @@ export function PlanningEditor({
     setEditingMilestone((prev) => (prev ? { ...prev, ...patch } : prev));
   }
 
+  function updateCriterion(rowKey: string, value: string) {
+    setCriteriaRows((prev) =>
+      prev.map((row) => (row.key === rowKey ? { ...row, value } : row)),
+    );
+  }
+
+  function addCriterion() {
+    const nextKey = createId();
+    pendingCriteriaFocusRef.current = { kind: "row", key: nextKey };
+    setCriteriaRows((prev) => [...prev, { key: nextKey, value: "" }]);
+  }
+
+  function removeCriterion(rowKey: string) {
+    const index = criteriaRows.findIndex((row) => row.key === rowKey);
+    const remaining = criteriaRows.filter((row) => row.key !== rowKey);
+    if (remaining.length === 0) {
+      pendingCriteriaFocusRef.current = { kind: "add" };
+    } else {
+      const nextRow =
+        remaining[Math.min(Math.max(index, 0), remaining.length - 1)];
+      pendingCriteriaFocusRef.current = { kind: "row", key: nextRow.key };
+    }
+    setCriteriaRows(remaining);
+  }
+
   async function deleteEdited() {
     if (!editingMilestone) return;
     const next = removeMilestone(plan, editingMilestone.id);
-    if (await onSave(next)) setEditingMilestone(null);
-    else setError("Penghapusan belum tersimpan. Coba lagi.");
+    const result = await onSave(next, { inSheet: true });
+    if (result.ok) {
+      setEditingMilestone(null);
+    } else {
+      setError(resolveDeleteFailureMessage(result));
+    }
   }
 
   return (
@@ -143,13 +215,13 @@ export function PlanningEditor({
           <Button
             variant="sekunder"
             onClick={() => {
-              const now = todayDate();
+              const range = defaultMilestoneDateRange(plan.targetDate, today);
               openMilestone({
                 id: createId(),
                 name: "",
-                startDate: now <= plan.targetDate ? now : plan.targetDate,
-                endDate: plan.targetDate,
-                definitionOfDone: [],
+                startDate: range.startDate,
+                endDate: range.endDate,
+                definitionOfDone: [""],
               });
             }}
           >
@@ -350,11 +422,21 @@ export function PlanningEditor({
         isOpen={editingMilestone !== null}
         onClose={close}
         title={existing ? "Ubah milestone" : "Tambah milestone"}
+        subtitle={
+          editingMilestone
+            ? existing
+              ? isCalendarDate(editingMilestone.startDate) &&
+                isCalendarDate(editingMilestone.endDate)
+                ? `${String(existingIndex + 1).padStart(2, "0")} · ${formatDateRange(editingMilestone.startDate, editingMilestone.endDate)}`
+                : `${String(existingIndex + 1).padStart(2, "0")} · Rentang tanggal belum lengkap`
+              : "Default: hari ini sampai target"
+            : undefined
+        }
         isWide
         footer={
           <>
             {error && (
-              <p role="alert" className="t-body mb-3 text-danger">
+              <p role="alert" className="t-body mb-3 text-danger-ink">
                 {error}
               </p>
             )}
@@ -382,7 +464,7 @@ export function PlanningEditor({
                 </div>
               </div>
             ) : (
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 {existing && (
                   <Button
                     variant="teks-bahaya"
@@ -405,56 +487,127 @@ export function PlanningEditor({
         }
       >
         {editingMilestone && (
-          <>
-            <PlanningField label="Nama milestone">
-              <input
-                className={CONTROL}
-                value={editingMilestone.name}
-                onChange={(e) => milestoneField({ name: e.target.value })}
-              />
-            </PlanningField>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <PlanningDateField
-                label="Mulai"
-                value={editingMilestone.startDate}
-                onChange={(startDate) => milestoneField({ startDate })}
-              />
-              <PlanningDateField
-                label="Selesai"
-                value={editingMilestone.endDate}
-                onChange={(endDate) => milestoneField({ endDate })}
-              />
-            </div>
-            <details className="planning-disclosure planning-extra-fields">
-              <summary>
-                Detail tambahan <ChevronDown width={16} height={16} />
-              </summary>
-              <div className="mt-3 grid gap-4">
-                <PlanningField label="Deskripsi">
-                  <textarea
-                    className={CONTROL}
-                    rows={3}
-                    value={editingMilestone.description || ""}
-                    onChange={(e) =>
-                      milestoneField({ description: e.target.value })
-                    }
-                  />
-                </PlanningField>
-                <PlanningField label="Kriteria selesai (satu per baris)">
-                  <textarea
-                    className={CONTROL}
-                    rows={4}
-                    value={editingMilestone.definitionOfDone.join("\n")}
-                    onChange={(e) =>
-                      milestoneField({
-                        definitionOfDone: e.target.value.split("\n"),
-                      })
-                    }
-                  />
-                </PlanningField>
+          <div className="planning-form-col" data-milestone-form>
+            <fieldset className="planning-form-group" data-form-group="milestone">
+              <legend>Milestone</legend>
+              <PlanningField label="Nama milestone">
+                <input
+                  className={CONTROL}
+                  value={editingMilestone.name}
+                  disabled={busy}
+                  onChange={(e) => milestoneField({ name: e.target.value })}
+                />
+              </PlanningField>
+            </fieldset>
+
+            <fieldset className="planning-form-group" data-form-group="rentang">
+              <legend>
+                Rentang{" "}
+                <small>Boleh tumpang tindih dengan milestone lain.</small>
+              </legend>
+              <div className="planning-form-two">
+                <PlanningDateField
+                  label="Mulai"
+                  value={editingMilestone.startDate}
+                  required
+                  compact
+                  onChange={(startDate) => milestoneField({ startDate })}
+                />
+                <PlanningDateField
+                  label="Selesai"
+                  value={editingMilestone.endDate}
+                  required
+                  compact
+                  onChange={(endDate) => milestoneField({ endDate })}
+                />
               </div>
-            </details>
-          </>
+              {editingMilestone.templateKey && (
+                <p className="t-desk text-muted">
+                  Milestone ini dari template. Bila tanggalnya kamu ubah,
+                  pratinjau skenario akan memberi tahu sebelum menggantinya.
+                </p>
+              )}
+            </fieldset>
+
+            <fieldset className="planning-form-group" data-form-group="deskripsi">
+              <legend id={`${formId}-desc-legend`}>Deskripsi</legend>
+              <textarea
+                className={CONTROL}
+                rows={3}
+                aria-labelledby={`${formId}-desc-legend`}
+                value={editingMilestone.description || ""}
+                disabled={busy}
+                placeholder="Ringkasan ruang lingkup atau hasil utama milestone ini"
+                onChange={(e) =>
+                  milestoneField({ description: e.target.value })
+                }
+              />
+            </fieldset>
+
+            <fieldset
+              className="planning-form-group"
+              data-form-group="kriteria-selesai"
+            >
+              <legend>
+                Kriteria selesai{" "}
+                <small>Tanda “kriteria terpenuhi” butuh minimal satu.</small>
+              </legend>
+              <div className="planning-crit-list" data-criteria-list>
+                {criteriaRows.length === 0 ? (
+                  <p className="t-body-sm text-muted">Belum ada kriteria.</p>
+                ) : (
+                  criteriaRows.map((row, index) => {
+                    const rowId = `${formId}-crit-${row.key}`;
+                    return (
+                      <div
+                        key={row.key}
+                        className="planning-crit-row"
+                        data-criteria-row
+                      >
+                        <label htmlFor={rowId} className="sr-only">
+                          Kriteria {index + 1}
+                        </label>
+                        <textarea
+                          ref={(el) => {
+                            if (el) criteriaInputRefs.current.set(row.key, el);
+                            else criteriaInputRefs.current.delete(row.key);
+                          }}
+                          id={rowId}
+                          rows={2}
+                          className={CONTROL}
+                          value={row.value}
+                          disabled={busy}
+                          placeholder="Contoh: Semua dokumen sudah diverifikasi"
+                          onChange={(e) =>
+                            updateCriterion(row.key, e.target.value)
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="planning-icon-btn planning-crit-remove"
+                          aria-label={`Hapus kriteria ${index + 1}`}
+                          disabled={busy}
+                          onClick={() => removeCriterion(row.key)}
+                        >
+                          <Close width={18} height={18} />
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+              <div>
+                <Button
+                  ref={addCriteriaBtnRef}
+                  variant="teks"
+                  disabled={busy}
+                  onClick={addCriterion}
+                >
+                  <Plus width={16} height={16} /> Tambah kriteria
+                </Button>
+              </div>
+            </fieldset>
+          </div>
         )}
       </Sheet>
     </>

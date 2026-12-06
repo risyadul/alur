@@ -1,18 +1,34 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createId } from "@/lib/id";
 import {
+  extractAssigneeNames,
   mergeEditedTask,
   rebaseTaskDraft,
   removeTask,
+  resolveDeleteFailureMessage,
+  TASK_PRIORITY_LABELS,
+  TASK_STATUS_LABELS,
+  taskLateDays,
+  todayDate,
   validatePlanning,
   type PlanningData,
   type PlanningTask,
+  type Priority,
+  type TaskStatus,
 } from "@/lib/planning";
 import { Button } from "@/components/ui/Button";
 import { Sheet } from "@/components/ui/Sheet";
-import { ChevronDown } from "@/components/ui/icons";
+import { Check } from "@/components/ui/icons";
+import { DependencyPicker } from "./DependencyPicker";
 import { PlanningDateField } from "./PlanningDateField";
-import { CONTROL, PlanningField, PlanningSelect } from "./PlanningFields";
+import { CONTROL, PlanningField } from "./PlanningFields";
 import type { SavePlanning } from "./PlanningEditor";
 import type { TaskFocusField } from "./TaskRow";
 
@@ -22,8 +38,12 @@ export type EditingTaskSession = {
   seq: number;
 };
 
+const STATUS_OPTIONS: TaskStatus[] = ["todo", "in_progress", "done"];
+const PRIORITY_OPTIONS: Priority[] = ["P0", "P1"];
+
 type Props = {
   plan: PlanningData;
+  today?: string;
   session: EditingTaskSession | null;
   busy: boolean;
   onSave: SavePlanning;
@@ -37,6 +57,7 @@ type Props = {
  */
 export function PlanningTaskSheet({
   plan,
+  today = todayDate(),
   session,
   busy,
   onSave,
@@ -47,6 +68,7 @@ export function PlanningTaskSheet({
     <PlanningTaskSheetInner
       key={session.seq}
       plan={plan}
+      today={today}
       initialTask={session.task}
       focusField={session.focusField}
       busy={busy}
@@ -58,6 +80,7 @@ export function PlanningTaskSheet({
 
 function PlanningTaskSheetInner({
   plan,
+  today,
   initialTask,
   focusField,
   busy,
@@ -65,12 +88,14 @@ function PlanningTaskSheetInner({
   onClose,
 }: {
   plan: PlanningData;
+  today: string;
   initialTask: PlanningTask;
   focusField: TaskFocusField;
   busy: boolean;
   onSave: SavePlanning;
   onClose: () => void;
 }) {
+  const baseId = useId();
   const [baseTask, setBaseTask] = useState<PlanningTask>(() => initialTask);
   const [existedAtOpen] = useState(() =>
     plan.tasks.some((t) => t.id === initialTask.id),
@@ -79,11 +104,29 @@ function PlanningTaskSheetInner({
   const [error, setError] = useState("");
   const [hasConflict, setHasConflict] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [extraOpen, setExtraOpen] = useState(focusField === "assignee");
   const assigneeRef = useRef<HTMLInputElement>(null);
 
   const existing = plan.tasks.some((t) => t.id === draft.id);
   const isDeletedRemotely = existedAtOpen && !existing;
+
+  const existingAssignees = useMemo(() => extractAssigneeNames(plan), [plan]);
+
+  const lateDays = useMemo(
+    () => (existedAtOpen ? taskLateDays(draft, today) : 0),
+    [draft, existedAtOpen, today],
+  );
+
+  const subtitle = useMemo(() => {
+    const linked = plan.milestones
+      .map((m, i) => ({
+        id: m.id,
+        label: `${String(i + 1).padStart(2, "0")} ${m.name}`,
+      }))
+      .filter((m) => draft.milestoneIds.includes(m.id))
+      .map((m) => m.label);
+    if (!linked.length) return "Belum terhubung ke milestone";
+    return existedAtOpen ? linked.join(", ") : `Di ${linked.join(", ")}`;
+  }, [draft.milestoneIds, existedAtOpen, plan.milestones]);
 
   useEffect(() => {
     if (focusField !== "assignee") return;
@@ -95,6 +138,20 @@ function PlanningTaskSheetInner({
 
   function taskField(patch: Partial<PlanningTask>) {
     setDraft((prev) => ({ ...prev, ...patch }));
+  }
+
+  const handleChangeDependencies = useCallback((dependencies: string[]) => {
+    setDraft((prev) => ({ ...prev, dependencies }));
+  }, []);
+
+  function toggleMilestone(milestoneId: string) {
+    setDraft((prev) => {
+      const selected = prev.milestoneIds.includes(milestoneId);
+      const nextIds = selected
+        ? prev.milestoneIds.filter((id) => id !== milestoneId)
+        : [...prev.milestoneIds, milestoneId];
+      return { ...prev, milestoneIds: nextIds };
+    });
   }
 
   function changeTaskDates(field: "startDate" | "dueDate", value: string) {
@@ -144,10 +201,11 @@ function PlanningTaskSheetInner({
       setError(validation);
       return;
     }
-    if (await onSave(merged.plan)) {
+    const result = await onSave(merged.plan);
+    if (result.ok) {
       onClose();
     } else {
-      setError("Perubahan belum tersimpan. Periksa koneksi dan coba lagi.");
+      setError(result.message);
     }
   }
 
@@ -164,18 +222,28 @@ function PlanningTaskSheetInner({
       setError(validation);
       return;
     }
-    if (await onSave(merged.plan)) {
+    const result = await onSave(merged.plan);
+    if (result.ok) {
       onClose();
     } else {
-      setError("Perubahan belum tersimpan. Periksa koneksi dan coba lagi.");
+      setError(result.message);
     }
   }
 
   async function deleteEdited() {
     const next = removeTask(plan, draft.id);
-    if (await onSave(next)) onClose();
-    else setError("Penghapusan belum tersimpan. Coba lagi.");
+    const result = await onSave(next);
+    if (result.ok) {
+      onClose();
+    } else {
+      setError(resolveDeleteFailureMessage(result));
+    }
   }
+
+  const milestoneLabelId = `${baseId}-ms-label`;
+  const statusLabelId = `${baseId}-status-label`;
+  const priorityLabelId = `${baseId}-priority-label`;
+  const notesLegendId = `${baseId}-notes-legend`;
 
   return (
     <Sheet
@@ -184,12 +252,13 @@ function PlanningTaskSheetInner({
         if (!busy) onClose();
       }}
       title={existedAtOpen ? "Ubah tugas" : "Tambah tugas"}
-      isWide
+      subtitle={subtitle}
+      size="xl"
       footer={
         <>
           {isDeletedRemotely ? (
             <>
-              <p role="alert" className="t-body mb-3 text-danger">
+              <p role="alert" className="t-body mb-3 text-danger-ink">
                 {error ||
                   "Tugas ini sudah dihapus di tempat lain. Kamu bisa menyimpannya sebagai tugas baru atau menutup dialog."}
               </p>
@@ -215,7 +284,7 @@ function PlanningTaskSheetInner({
                   role="alert"
                   className="mb-3 flex flex-wrap items-center gap-2"
                 >
-                  <p className="t-body flex-1 text-danger">{error}</p>
+                  <p className="t-body flex-1 text-danger-ink">{error}</p>
                   {hasConflict && existing && (
                     <Button
                       variant="sekunder"
@@ -250,7 +319,7 @@ function PlanningTaskSheetInner({
                   </div>
                 </div>
               ) : (
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2">
                   {existing && (
                     <Button
                       variant="teks-bahaya"
@@ -280,161 +349,259 @@ function PlanningTaskSheetInner({
         </>
       }
     >
-      <PlanningField label="Judul tugas">
-        <input
-          className={CONTROL}
-          value={draft.title}
-          onChange={(e) => taskField({ title: e.target.value })}
-        />
-      </PlanningField>
-      <details
-        className="planning-disclosure"
-        open={!draft.milestoneIds.length || undefined}
-      >
-        <summary>
-          <span>
-            Milestone:{" "}
-            {plan.milestones
-              .filter((m) => draft.milestoneIds.includes(m.id))
-              .map((m) => m.name)
-              .join(", ") || "Pilih milestone"}
-          </span>
-          <ChevronDown width={16} height={16} />
-        </summary>
-        <div className="grid gap-x-4 sm:grid-cols-2">
-          {plan.milestones.map((m) => (
-            <label
-              key={m.id}
-              className="t-body flex min-h-11 items-center gap-3"
-            >
+      <div className="planning-form-cols" data-task-form>
+        <div className="planning-form-col">
+          <fieldset className="planning-form-group" data-form-group="tugas">
+            <legend>Tugas</legend>
+            <PlanningField label="Judul tugas">
               <input
-                type="checkbox"
-                className="size-5 accent-green"
-                checked={draft.milestoneIds.includes(m.id)}
-                onChange={(e) =>
-                  taskField({
-                    milestoneIds: e.target.checked
-                      ? [...draft.milestoneIds, m.id]
-                      : draft.milestoneIds.filter((id) => id !== m.id),
-                  })
-                }
+                className={CONTROL}
+                value={draft.title}
+                disabled={busy}
+                onChange={(e) => taskField({ title: e.target.value })}
               />
-              {m.name}
-            </label>
-          ))}
-        </div>
-      </details>
-      <PlanningDateField
-        label="Tenggat"
-        value={draft.dueDate}
-        onChange={(date) => changeTaskDates("dueDate", date)}
-      />
-      <details
-        className="planning-disclosure planning-extra-fields"
-        open={extraOpen}
-        onToggle={(e) => setExtraOpen(e.currentTarget.open)}
-      >
-        <summary>
-          Detail tambahan <ChevronDown width={16} height={16} />
-        </summary>
-        <div className="mt-3 grid gap-4">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <PlanningField label="Prioritas">
-              <PlanningSelect
-                value={draft.priority}
-                onChange={(e) =>
-                  taskField({
-                    priority: e.target.value as PlanningTask["priority"],
-                  })
-                }
-              >
-                <option value="P0">Utama</option>
-                <option value="P1">Normal</option>
-              </PlanningSelect>
             </PlanningField>
-            <PlanningField label="Status">
-              <PlanningSelect
-                value={draft.status}
-                onChange={(e) =>
-                  taskField({
-                    status: e.target.value as PlanningTask["status"],
-                  })
-                }
+
+            <div className="planning-field-stack">
+              <span id={milestoneLabelId} className="t-label text-ink">
+                Milestone
+              </span>
+              <div
+                className="planning-pick-chips"
+                role="group"
+                aria-labelledby={milestoneLabelId}
+                data-milestone-chips
               >
-                <option value="todo">Belum dimulai</option>
-                <option value="in_progress">Berjalan</option>
-                <option value="done">Selesai</option>
-              </PlanningSelect>
-            </PlanningField>
-          </div>
-          <PlanningDateField
-            label="Mulai (opsional)"
-            value={draft.startDate || ""}
-            allowEmpty
-            onChange={(date) => changeTaskDates("startDate", date)}
-          />
-          <PlanningField label="Penanggung jawab">
-            <input
-              ref={assigneeRef}
-              className={CONTROL}
-              value={draft.assignee || ""}
-              onChange={(e) => taskField({ assignee: e.target.value })}
-            />
-          </PlanningField>
-          <PlanningField label="Hasil yang diharapkan">
-            <textarea
-              className={CONTROL}
-              rows={2}
-              value={draft.expectedOutput || ""}
-              onChange={(e) => taskField({ expectedOutput: e.target.value })}
-            />
-          </PlanningField>
-          <PlanningField label="Catatan">
-            <textarea
-              className={CONTROL}
-              rows={2}
-              value={draft.notes || ""}
-              onChange={(e) => taskField({ notes: e.target.value })}
-            />
-          </PlanningField>
-          <details className="planning-disclosure">
-            <summary>
-              Menunggu tugas lain ({draft.dependencies.length})
-              <ChevronDown width={16} height={16} />
-            </summary>
-            <p className="t-body-sm mb-2 text-muted">
-              Pilih tugas yang perlu selesai lebih dahulu.
-            </p>
-            <div className="max-h-56 overflow-y-auto rounded-lg border border-line p-3">
-              {plan.tasks
-                .filter((t) => t.id !== draft.id)
-                .map((t) => (
-                  <label
-                    key={t.id}
-                    className="t-body-sm flex min-h-11 items-center gap-3 py-1"
-                  >
-                    <input
-                      type="checkbox"
-                      className="size-5 shrink-0 accent-green"
-                      checked={draft.dependencies.includes(t.id)}
-                      onChange={(e) =>
-                        taskField({
-                          dependencies: e.target.checked
-                            ? [...draft.dependencies, t.id]
-                            : draft.dependencies.filter((id) => id !== t.id),
-                        })
-                      }
-                    />
-                    {t.title}
-                  </label>
-                ))}
-              {plan.tasks.length <= 1 && (
-                <p className="t-meta p-2 text-muted">Belum ada tugas lain.</p>
+                {plan.milestones.map((m, index) => {
+                  const active = draft.milestoneIds.includes(m.id);
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      className="planning-pick-chip"
+                      aria-pressed={active}
+                      disabled={busy}
+                      data-milestone-chip={m.id}
+                      onClick={() => toggleMilestone(m.id)}
+                    >
+                      {active && (
+                        <Check
+                          width={14}
+                          height={14}
+                          className="planning-pick-tick"
+                        />
+                      )}
+                      <span className="planning-pick-num">
+                        {String(index + 1).padStart(2, "0")}
+                      </span>
+                      <span>{m.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="t-desk text-muted">
+                Satu tugas bisa masuk beberapa milestone; progres keseluruhan
+                tetap menghitungnya sekali.
+                {draft.milestoneIds.length === 0 && (
+                  <span className="ml-1 font-semibold text-amber-ink">
+                    Pilih minimal satu milestone.
+                  </span>
+                )}
+              </span>
+            </div>
+
+            <div className="planning-field-stack">
+              <span id={statusLabelId} className="t-label text-ink">
+                Status
+              </span>
+              <div
+                className="planning-seg"
+                role="group"
+                aria-labelledby={statusLabelId}
+                data-status-group
+              >
+                {STATUS_OPTIONS.map((value) => {
+                  const active = draft.status === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={active}
+                      disabled={busy}
+                      data-status-option={value}
+                      onClick={() => taskField({ status: value })}
+                    >
+                      {active && (
+                        <Check
+                          width={14}
+                          height={14}
+                          className="planning-seg-tick"
+                        />
+                      )}
+                      {TASK_STATUS_LABELS[value]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="planning-field-stack">
+              <span id={priorityLabelId} className="t-label text-ink">
+                Prioritas
+              </span>
+              <div
+                className="planning-seg"
+                role="group"
+                aria-labelledby={priorityLabelId}
+                data-priority-group
+              >
+                {PRIORITY_OPTIONS.map((value) => {
+                  const active = draft.priority === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={active}
+                      disabled={busy}
+                      data-priority-option={value}
+                      onClick={() => taskField({ priority: value })}
+                    >
+                      {active && (
+                        <Check
+                          width={14}
+                          height={14}
+                          className="planning-seg-tick"
+                        />
+                      )}
+                      {TASK_PRIORITY_LABELS[value]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset className="planning-form-group" data-form-group="jadwal">
+            <legend>Jadwal</legend>
+            <div className="planning-form-two">
+              <PlanningDateField
+                label="Mulai"
+                value={draft.startDate || ""}
+                allowEmpty
+                compact
+                hint="Opsional"
+                onChange={(date) => changeTaskDates("startDate", date)}
+              />
+              <PlanningDateField
+                label="Tenggat"
+                value={draft.dueDate}
+                required
+                compact
+                hint={
+                  lateDays > 0 ? (
+                    <span className="font-semibold text-amber-ink">
+                      Terlambat {lateDays} hari
+                    </span>
+                  ) : !existedAtOpen ? (
+                    "Awalnya akhir milestone"
+                  ) : undefined
+                }
+                onChange={(date) => changeTaskDates("dueDate", date)}
+              />
+            </div>
+          </fieldset>
+
+          <fieldset
+            className="planning-form-group"
+            data-form-group="tanggung-jawab"
+          >
+            <legend>Tanggung jawab</legend>
+            <div className="planning-field-stack">
+              <PlanningField label="Penanggung jawab">
+                <input
+                  ref={assigneeRef}
+                  className={CONTROL}
+                  value={draft.assignee || ""}
+                  disabled={busy}
+                  placeholder="Nama orang, atau “Berdua”"
+                  onChange={(e) => taskField({ assignee: e.target.value })}
+                />
+              </PlanningField>
+              {existingAssignees.length > 0 && (
+                <div
+                  className="planning-pick-chips"
+                  role="group"
+                  aria-label="Saran nama yang sudah ada"
+                  data-assignee-quick-picks
+                >
+                  {existingAssignees.map((name) => {
+                    const active = (draft.assignee?.trim() ?? "") === name;
+                    return (
+                      <button
+                        key={name}
+                        type="button"
+                        className="planning-pick-chip"
+                        aria-pressed={active}
+                        disabled={busy}
+                        onClick={() =>
+                          taskField({ assignee: active ? "" : name })
+                        }
+                      >
+                        {active && (
+                          <Check
+                            width={14}
+                            height={14}
+                            className="planning-pick-tick"
+                          />
+                        )}
+                        <span>{name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
-          </details>
+            <PlanningField label="Hasil yang diharapkan">
+              <textarea
+                className={CONTROL}
+                rows={2}
+                value={draft.expectedOutput || ""}
+                disabled={busy}
+                onChange={(e) => taskField({ expectedOutput: e.target.value })}
+              />
+            </PlanningField>
+          </fieldset>
         </div>
-      </details>
+
+        <div className="planning-form-col">
+          <fieldset
+            className="planning-form-group"
+            data-form-group="menunggu-tugas-lain"
+          >
+            <legend>Menunggu tugas lain</legend>
+            <DependencyPicker
+              plan={plan}
+              draft={draft}
+              today={today}
+              disabled={busy}
+              onChangeDependencies={handleChangeDependencies}
+            />
+          </fieldset>
+
+          <fieldset className="planning-form-group" data-form-group="catatan">
+            <legend id={notesLegendId}>Catatan</legend>
+            <textarea
+              className={CONTROL}
+              rows={3}
+              aria-labelledby={notesLegendId}
+              value={draft.notes || ""}
+              disabled={busy}
+              placeholder="Hal yang perlu diingat, nomor kontak, atau keputusan"
+              onChange={(e) => taskField({ notes: e.target.value })}
+            />
+          </fieldset>
+        </div>
+      </div>
     </Sheet>
   );
 }

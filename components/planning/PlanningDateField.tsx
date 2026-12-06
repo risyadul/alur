@@ -1,6 +1,18 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { addDays, isCalendarDate, mondayOf, todayDate } from "@/lib/planning";
-import { ArrowLeft, ArrowRight, ChevronDown } from "@/components/ui/icons";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Calendar,
+  ChevronDown,
+} from "@/components/ui/icons";
 import { CONTROL, PlanningSelect } from "./PlanningFields";
 
 const MONTHS = Array.from({ length: 12 }, (_, month) =>
@@ -23,6 +35,8 @@ type Props = {
   onChange: (value: string) => void;
   required?: boolean;
   allowEmpty?: boolean;
+  hint?: ReactNode;
+  compact?: boolean;
 };
 
 export function PlanningDateField({
@@ -31,6 +45,8 @@ export function PlanningDateField({
   onChange,
   required,
   allowEmpty,
+  hint,
+  compact = false,
 }: Props) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -126,9 +142,10 @@ export function PlanningDateField({
         <input
           id={id}
           aria-label={label}
+          aria-describedby={hint ? `${id}-hint` : undefined}
           type="date"
           required={required}
-          className={`${CONTROL} planning-date-input pr-28`}
+          className={`${CONTROL} planning-date-input ${compact ? "pr-12" : "pr-28"}`}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
@@ -145,11 +162,28 @@ export function PlanningDateField({
           aria-expanded={open}
           aria-controls={`${id}-calendar`}
           onClick={() => (open ? closeCalendar() : showCalendar())}
-          className="absolute inset-y-0 right-0 flex min-h-11 items-center gap-1 rounded-r-lg border-l border-[#8b857b] px-3 text-sm text-ink hover:bg-paper active:bg-line-2"
+          className={`absolute inset-y-0 right-0 flex min-h-11 items-center justify-center gap-1 rounded-r-lg border-l border-[#8b857b] text-sm transition-colors ${
+            compact ? "w-11 px-0" : "px-3"
+          } ${
+            open
+              ? "bg-green-soft text-green-deep"
+              : "text-ink hover:bg-paper active:bg-line-2"
+          }`}
         >
-          Kalender <ChevronDown width={14} height={14} />
+          {compact ? (
+            <Calendar width={18} height={18} />
+          ) : (
+            <>
+              Kalender <ChevronDown width={14} height={14} />
+            </>
+          )}
         </button>
       </div>
+      {hint && (
+        <span id={`${id}-hint`} className="t-desk text-muted">
+          {hint}
+        </span>
+      )}
       {open && (
         <div
           ref={calendarRef}

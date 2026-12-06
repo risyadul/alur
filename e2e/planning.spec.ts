@@ -268,13 +268,12 @@ test.describe("Planning localStorage harness", () => {
       .fill("2027-06-15");
     await createDialog.getByRole("button", { name: "Buat alur" }).click();
 
-    // Add a milestone with 1 criterion
+    // Add a milestone with 1 criterion (directly visible, no disclosure)
     await page.getByRole("button", { name: "Tambah milestone" }).click();
     const msDialog = page.getByRole("dialog");
     await msDialog.getByLabel("Nama milestone").fill("Tahap Pertama");
-    await msDialog.locator("details.planning-extra-fields > summary").click();
     await msDialog
-      .getByLabel("Kriteria selesai (satu per baris)")
+      .getByLabel("Kriteria 1", { exact: true })
       .fill("Semua dokumen diverifikasi");
     await msDialog.getByRole("button", { name: "Simpan" }).click();
     await expect(msDialog).toBeHidden();
@@ -516,9 +515,11 @@ test.describe("Planning localStorage harness", () => {
       .getByRole("button", { name: "Tutup kalender", exact: true })
       .click();
 
-    // 5. Set task status to in_progress, save, tick done, untick -> restores Berjalan
-    await taskDialog.locator("details.planning-extra-fields > summary").click();
-    await taskDialog.getByLabel("Status").selectOption("in_progress");
+    // 5. Set task status to in_progress (directly visible, no disclosure), save, tick done, untick -> restores Berjalan
+    await taskDialog
+      .getByRole("group", { name: "Status" })
+      .getByRole("button", { name: "Berjalan" })
+      .click();
     await taskDialog.getByRole("button", { name: "Simpan" }).click();
     await expect(taskDialog).toBeHidden();
 
@@ -1875,8 +1876,10 @@ test.describe("Planning localStorage harness", () => {
     const shared2Row = page.locator('[data-task-row][data-task-id="shared-2"]');
     await shared2Row.getByRole("button", { name: /Ubah tugas:/ }).click();
     const sheetB = page.getByRole("dialog", { name: "Ubah tugas" });
-    await sheetB.locator("details.planning-extra-fields > summary").click();
-    await sheetB.getByLabel("Status").selectOption("in_progress");
+    await sheetB
+      .getByRole("group", { name: "Status" })
+      .getByRole("button", { name: "Berjalan" })
+      .click();
     await sheetB
       .getByLabel("Catatan")
       .fill("Catatan panjang pengguna yang harus dipertahankan");
@@ -1901,7 +1904,11 @@ test.describe("Planning localStorage harness", () => {
     // "Muat data terbaru" takes remote Status ("done") while keeping the user's non-conflicting Catatan
     await sheetB.getByRole("button", { name: "Muat data terbaru" }).click();
     await expect(sheetB.getByRole("alert")).toHaveCount(0);
-    await expect(sheetB.getByLabel("Status")).toHaveValue("done");
+    await expect(
+      sheetB
+        .getByRole("group", { name: "Status" })
+        .getByRole("button", { name: "Selesai" }),
+    ).toHaveAttribute("aria-pressed", "true");
     await expect(sheetB.getByLabel("Catatan")).toHaveValue(
       "Catatan panjang pengguna yang harus dipertahankan",
     );
@@ -1967,5 +1974,689 @@ test.describe("Planning localStorage harness", () => {
         .tasks.some((t) => t.id === "shared-4"),
     );
     expect(stillDeleted).toBe(false);
+  });
+
+  test("complete task form, searchable dependency picker with cycle protection, and quick-pick assignees", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await clearLocalAlur(page);
+    await page.evaluate(() => {
+      const fixture = {
+        schemaVersion: 1,
+        flows: [
+          {
+            id: "issue-4-forms",
+            name: "Rencana Lengkap",
+            tujuan: "Uji form lengkap dan dependency picker",
+            createdAt: 1700000000000,
+            type: "planning",
+            stages: [],
+            planning: {
+              schemaVersion: 1,
+              targetDate: "2027-05-22",
+              milestones: [
+                {
+                  id: "M1",
+                  name: "Persiapan awal",
+                  description: "Pertemuan dan kesehatan.",
+                  startDate: "2026-11-09",
+                  endDate: "2026-12-27",
+                  definitionOfDone: ["Pertemuan keluarga selesai"],
+                },
+                {
+                  id: "M2",
+                  name: "Persiapan acara",
+                  description: "Gedung, vendor, KUA.",
+                  startDate: "2026-11-09",
+                  endDate: "2027-02-28",
+                  definitionOfDone: ["Tanggal disepakati"],
+                },
+              ],
+              tasks: [
+                {
+                  id: "t1",
+                  title: "Adakan pertemuan keluarga",
+                  milestoneIds: ["M1", "M2"],
+                  priority: "P0",
+                  status: "done",
+                  startDate: "2026-11-23",
+                  dueDate: "2026-11-29",
+                  dependencies: [],
+                  assignee: "Ayah Fikri",
+                  expectedOutput: "Notulen pertemuan",
+                },
+                {
+                  id: "t2",
+                  title: "Pemeriksaan kesehatan",
+                  milestoneIds: ["M1"],
+                  priority: "P1",
+                  status: "in_progress",
+                  startDate: "2026-11-30",
+                  dueDate: "2026-12-06",
+                  dependencies: ["t1"],
+                  assignee: "Nadia",
+                  expectedOutput: "Catatan klinis",
+                  notes: "Buka Sabtu pagi",
+                },
+                {
+                  id: "t3",
+                  title: "Tinjau kesiapan keluarga",
+                  milestoneIds: ["M1"],
+                  priority: "P0",
+                  status: "todo",
+                  startDate: "2026-12-21",
+                  dueDate: "2026-12-27",
+                  dependencies: ["t2"],
+                  assignee: "Berdua",
+                  expectedOutput: "Keputusan kesiapan",
+                },
+                {
+                  id: "t4",
+                  title: "Riset gedung walimah",
+                  milestoneIds: ["M2"],
+                  priority: "P1",
+                  status: "todo",
+                  startDate: "2026-12-07",
+                  dueDate: "2027-01-15",
+                  dependencies: [],
+                  assignee: "Fikri",
+                  expectedOutput: "Tiga opsi gedung",
+                },
+              ],
+            },
+          },
+        ],
+      };
+      window.localStorage.setItem("alurflow:data", JSON.stringify(fixture));
+    });
+
+    await page.goto("/f/issue-4-forms", { waitUntil: "networkidle" });
+    await page.getByRole("tab", { name: "Susun" }).click();
+    await page
+      .getByRole("button", { name: "Ubah tugas: Pemeriksaan kesehatan" })
+      .click();
+
+    const dialog = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(dialog).toBeVisible();
+
+    // Zero disclosures in the task form: every b1d4a11 field is immediately visible
+    await expect(dialog.locator("details")).toHaveCount(0);
+    for (const group of [
+      "tugas",
+      "jadwal",
+      "tanggung-jawab",
+      "menunggu-tugas-lain",
+      "catatan",
+    ]) {
+      await expect(dialog.locator(`[data-form-group="${group}"]`)).toBeVisible();
+    }
+    await expect(dialog.getByLabel("Judul tugas")).toBeVisible();
+    await expect(dialog.locator("[data-milestone-chips]")).toBeVisible();
+    await expect(dialog.getByRole("group", { name: "Status" })).toBeVisible();
+    await expect(dialog.getByRole("group", { name: "Prioritas" })).toBeVisible();
+    await expect(dialog.getByLabel("Mulai", { exact: true })).toBeVisible();
+    await expect(dialog.getByLabel("Tenggat", { exact: true })).toBeVisible();
+    await expect(dialog.getByLabel("Penanggung jawab")).toBeVisible();
+    await expect(dialog.getByLabel("Hasil yang diharapkan")).toBeVisible();
+    await expect(dialog.getByRole("combobox", { name: "Cari tugas" })).toBeVisible();
+    await expect(dialog.getByLabel("Catatan", { exact: true })).toBeVisible();
+
+    // Two columns on desktop (1440px): right column sits beside left column
+    const colPositions = await dialog.evaluate((el) => {
+      const cols = Array.from(el.querySelectorAll<HTMLElement>(".planning-form-col"));
+      return cols.map((c) => {
+        const r = c.getBoundingClientRect();
+        return { left: r.left, top: r.top, width: r.width };
+      });
+    });
+    expect(colPositions).toHaveLength(2);
+    expect(colPositions[1].left).toBeGreaterThan(colPositions[0].left + 200);
+
+    // Quick-pick Penanggung jawab from existing names works
+    const quickPicks = dialog.getByRole("group", {
+      name: "Saran nama yang sudah ada",
+    });
+    await expect(quickPicks.getByRole("button", { name: "Ayah Fikri" })).toBeVisible();
+    await expect(quickPicks.getByRole("button", { name: "Berdua" })).toBeVisible();
+    await quickPicks.getByRole("button", { name: "Berdua" }).click();
+    await expect(dialog.getByLabel("Penanggung jawab")).toHaveValue("Berdua");
+
+    // Shared in-page calendar works from compact Jadwal fields
+    await dialog.getByRole("button", { name: "Buka kalender: Mulai" }).click();
+    await expect(dialog.locator("[data-calendar]")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog.locator("[data-calendar]")).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+
+    // Dependency picker: grouped by milestone with due date & status, cycle candidate disabled with reason
+    const listbox = dialog.getByRole("listbox", {
+      name: /Pilihan tugas/i,
+    });
+    await expect(listbox.locator('[data-dep-group="M1"]')).toContainText(
+      "Persiapan awal",
+    );
+    await expect(listbox.locator('[data-dep-group="M2"]')).toContainText(
+      "Persiapan acara",
+    );
+    const cycleOpt = listbox.locator('[data-dep-option="t3"]');
+    await expect(cycleOpt).toHaveAttribute("aria-disabled", "true");
+    await expect(cycleOpt.locator("[data-dep-cycle-reason]")).toContainText(
+      /ketergantungan melingkar/i,
+    );
+    // Clicking or pressing Enter on the disabled cycle candidate must NOT add it
+    await cycleOpt.click({ force: true });
+    await expect(dialog.locator('[data-dep-chip="t3"]')).toHaveCount(0);
+
+    const combobox = dialog.getByRole("combobox", { name: "Cari tugas" });
+    await combobox.fill("kesiapan");
+    await combobox.press("ArrowDown");
+    await expect(combobox).toHaveAttribute("aria-activedescendant", /opt-t3$/);
+    await combobox.press("Enter");
+    await expect(dialog.locator('[data-dep-chip="t3"]')).toHaveCount(0);
+
+    // Multi-milestone search (finding 5): searching secondary milestone name ("Persiapan acara") finds t1 (grouped under M1, also linked to M2)
+    await combobox.fill("Persiapan acara");
+    await expect(listbox.locator('[data-dep-option="t1"]')).toBeVisible();
+    await expect(listbox.locator('[data-dep-option="t4"]')).toBeVisible();
+
+    // Search + keyboard navigation (ArrowDown + Enter) selects valid candidate t4
+    await combobox.fill("gedung");
+    await expect(listbox.locator('[data-dep-option="t4"]')).toBeVisible();
+    await expect(listbox.locator('[data-dep-option="t1"]')).toHaveCount(0);
+    await combobox.press("ArrowDown");
+    await expect(combobox).toHaveAttribute("aria-activedescendant", /opt-t4$/);
+    await combobox.press("Enter");
+    await expect(dialog.locator('[data-dep-chip="t4"]')).toBeVisible();
+
+    // Escape with search text clears search without closing sheet
+    await combobox.press("Escape");
+    await expect(combobox).toHaveValue("");
+    await expect(dialog).toBeVisible();
+
+    // Keyboard removal of selected chip works and moves focus cleanly
+    const removeT1Btn = dialog.getByRole("button", {
+      name: "Lepas ketergantungan: Adakan pertemuan keluarga",
+    });
+    await removeT1Btn.focus();
+    await expect(removeT1Btn).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialog.locator('[data-dep-chip="t1"]')).toHaveCount(0);
+
+    // Save and verify persistence across reload
+    await dialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(dialog).toBeHidden();
+    const saved = await page.evaluate(() => {
+      const raw = JSON.parse(window.localStorage.getItem("alurflow:data") || "{}");
+      return raw.flows?.[0]?.planning?.tasks?.find(
+        (t: { id: string }) => t.id === "t2",
+      );
+    });
+    expect(saved.assignee).toBe("Berdua");
+    expect(saved.dependencies).toEqual(["t4"]);
+  });
+
+  test("complete milestone form: default today-to-target range, editable criteria list, empty rows stripped, and approval reset on criteria edit", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await clearLocalAlur(page);
+    await page.getByRole("button", { name: "Buat alur" }).first().click();
+    const createDialog = page.getByRole("dialog");
+    await createDialog.locator("select").nth(0).selectOption("planning");
+    await createDialog.getByLabel("Nama alur").fill("Uji Milestone Form");
+    await createDialog
+      .getByLabel("Tanggal target (wajib)", { exact: true })
+      .fill("2027-06-15");
+    await createDialog.getByRole("button", { name: "Buat alur" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Uji Milestone Form" }),
+    ).toBeVisible();
+
+    // Open "Tambah milestone" -> no disclosures, default range today (2026-12-06) to target (2027-06-15)
+    await page.getByRole("button", { name: "Tambah milestone" }).click();
+    const msDialog = page.getByRole("dialog", { name: "Tambah milestone" });
+    await expect(msDialog.locator("details")).toHaveCount(0);
+    await expect(msDialog.getByLabel("Mulai", { exact: true })).toHaveValue(
+      "2026-12-06",
+    );
+    await expect(msDialog.getByLabel("Selesai", { exact: true })).toHaveValue(
+      "2027-06-15",
+    );
+    await expect(msDialog.getByLabel("Deskripsi")).toBeVisible();
+    await expect(msDialog.getByLabel("Kriteria 1", { exact: true })).toBeVisible();
+
+    await msDialog.getByLabel("Nama milestone").fill("Persiapan Berkas");
+    await msDialog.getByLabel("Deskripsi").fill("Kumpulkan semua dokumen.");
+    await msDialog
+      .getByLabel("Kriteria 1", { exact: true })
+      .fill("Semua dokumen lengkap");
+
+    // Add 2 more rows: leave row 2 whitespace-only, fill row 3, then add row 4 and remove it
+    await msDialog.getByRole("button", { name: "Tambah kriteria" }).click();
+    await expect(msDialog.getByLabel("Kriteria 2", { exact: true })).toBeFocused();
+    await msDialog.getByLabel("Kriteria 2", { exact: true }).fill("   ");
+    await msDialog.getByRole("button", { name: "Tambah kriteria" }).click();
+    await msDialog
+      .getByLabel("Kriteria 3", { exact: true })
+      .fill("Disetujui keluarga");
+    await msDialog.getByRole("button", { name: "Tambah kriteria" }).click();
+    await msDialog.getByLabel("Kriteria 4", { exact: true }).fill("Sementara");
+    await msDialog.getByRole("button", { name: "Hapus kriteria 4" }).click();
+    await expect(msDialog.locator("[data-criteria-row]")).toHaveCount(3);
+
+    await msDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(msDialog).toBeHidden();
+
+    // Empty criteria row must NOT be saved; schemaVersion 1 string[] preserved
+    const storedCriteria = await page.evaluate(() => {
+      const raw = JSON.parse(window.localStorage.getItem("alurflow:data") || "{}");
+      return raw.flows?.[0]?.planning?.milestones?.[0]?.definitionOfDone;
+    });
+    expect(storedCriteria).toEqual([
+      "Semua dokumen lengkap",
+      "Disetujui keluarga",
+    ]);
+
+    // Add 1 task, complete it, and approve Kriteria selesai
+    await page
+      .getByRole("button", { name: "Tambah tugas: Persiapan Berkas" })
+      .click();
+    const taskDialog = page.getByRole("dialog", { name: "Tambah tugas" });
+    await taskDialog.getByLabel("Judul tugas").fill("Cek KTP dan KK");
+    await taskDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(taskDialog).toBeHidden();
+    await page.getByLabel("Selesaikan Cek KTP dan KK").check();
+    await page.getByRole("button", { name: "Tandai kriteria terpenuhi" }).click();
+    await expect(page.getByText("Kriteria terpenuhi")).toBeVisible();
+
+    // Edit criteria via editable list -> triggers Kriteria selesai auto-reset with explanation
+    await page
+      .getByRole("button", { name: "Ubah milestone: Persiapan Berkas" })
+      .click();
+    const editMsDialog = page.getByRole("dialog", { name: "Ubah milestone" });
+    await editMsDialog.getByRole("button", { name: "Tambah kriteria" }).click();
+    await editMsDialog
+      .getByLabel("Kriteria 3", { exact: true })
+      .fill("Salinan legalisir siap");
+    await editMsDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(editMsDialog).toBeHidden();
+
+    await expect(page.getByText(/Tanda kriteria dibuka lagi/i)).toBeVisible();
+    await expect(page.getByText(/Kriteria selesai diubah/i)).toBeVisible();
+  });
+
+  test("deferred bug regressions (findings 10-12) and mobile 390px zero-overflow + sticky footer focus clearance", async ({
+    page,
+  }) => {
+    // --- Finding 10 & 11: single existing task + multi-milestone selection without collapsing ---
+    await page.setViewportSize({ width: 390, height: 844 });
+    await clearLocalAlur(page);
+    await page.evaluate(() => {
+      const fixture = {
+        schemaVersion: 1,
+        flows: [
+          {
+            id: "bug-10-11",
+            name: "Uji Bug 10 dan 11",
+            tujuan: "Regresi satu tugas dan pilihan milestone",
+            createdAt: 1700000000000,
+            type: "planning",
+            stages: [],
+            planning: {
+              schemaVersion: 1,
+              targetDate: "2027-06-15",
+              milestones: [
+                {
+                  id: "S1",
+                  name: "Tahap Awal",
+                  startDate: "2026-12-06",
+                  endDate: "2027-02-01",
+                  definitionOfDone: ["Siap lanjut"],
+                },
+                {
+                  id: "S2",
+                  name: "Tahap Lanjutan",
+                  startDate: "2027-02-02",
+                  endDate: "2027-06-15",
+                  definitionOfDone: ["Selesai"],
+                },
+              ],
+              tasks: [
+                {
+                  id: "only-task",
+                  title: "Tugas Pertama Yang Sudah Ada",
+                  milestoneIds: ["S1"],
+                  priority: "P1",
+                  status: "todo",
+                  dueDate: "2027-01-15",
+                  dependencies: [],
+                  assignee: "Nadia",
+                },
+              ],
+            },
+          },
+        ],
+      };
+      window.localStorage.setItem("alurflow:data", JSON.stringify(fixture));
+    });
+
+    await page.goto("/f/bug-10-11", { waitUntil: "networkidle" });
+    await page.getByRole("tab", { name: "Susun" }).click();
+
+    // Finding 10: adding a new task when 1 existing task exists shows that task and NOT "Belum ada tugas lain."
+    await page.getByRole("button", { name: "Tambah tugas: Tahap Awal" }).click();
+    const addDialog = page.getByRole("dialog", { name: "Tambah tugas" });
+    await expect(addDialog).toBeVisible();
+    await expect(
+      addDialog.locator('[data-dep-option="only-task"]'),
+    ).toBeVisible();
+    await expect(addDialog.getByText("Belum ada tugas lain.")).toHaveCount(0);
+
+    // Finding 11: deselect to 0 milestones, select first milestone -> all milestone chips remain visible so second can be selected
+    const chipS1 = addDialog.locator('[data-milestone-chip="S1"]');
+    const chipS2 = addDialog.locator('[data-milestone-chip="S2"]');
+    await chipS1.click();
+    await expect(chipS1).toHaveAttribute("aria-pressed", "false");
+    await expect(addDialog.getByText("Pilih minimal satu milestone.")).toBeVisible();
+    await chipS1.click();
+    await expect(chipS1).toHaveAttribute("aria-pressed", "true");
+    // Second milestone chip is STILL immediately visible (no collapse!)
+    await expect(chipS2).toBeVisible();
+    await chipS2.click();
+    await expect(chipS2).toHaveAttribute("aria-pressed", "true");
+
+    // Mobile 390px: zero horizontal overflow and sticky footer never covers focused field
+    const overflowTask = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflowTask).toBeLessThanOrEqual(0);
+
+    for (const fieldLocator of [
+      addDialog.getByLabel("Judul tugas"),
+      addDialog.getByLabel("Penanggung jawab"),
+      addDialog.getByRole("combobox", { name: "Cari tugas" }),
+      addDialog.getByLabel("Catatan"),
+    ]) {
+      await fieldLocator.scrollIntoViewIfNeeded();
+      await fieldLocator.focus();
+      const clearance = await page.evaluate(() => {
+        const footer = document.querySelector<HTMLElement>("[data-sheet-footer]");
+        const active = document.activeElement as HTMLElement | null;
+        if (!footer || !active) return null;
+        const fr = footer.getBoundingClientRect();
+        const ar = active.getBoundingClientRect();
+        return {
+          footerTop: fr.top,
+          activeBottom: ar.bottom,
+          footerHeight: fr.height,
+        };
+      });
+      expect(clearance).not.toBeNull();
+      expect(clearance!.footerHeight).toBeGreaterThanOrEqual(44);
+      expect(clearance!.activeBottom).toBeLessThanOrEqual(
+        clearance!.footerTop + 1,
+      );
+    }
+
+    await addDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(addDialog).toBeHidden();
+
+    // Editing the single existing task (0 other tasks) DOES show "Belum ada tugas lain."
+    await page
+      .getByRole("button", { name: "Ubah tugas: Tugas Pertama Yang Sudah Ada" })
+      .click();
+    const editOnlyDialog = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(
+      editOnlyDialog.locator('[data-dep-empty="no-other-tasks"]'),
+    ).toHaveText("Belum ada tugas lain.");
+    await editOnlyDialog.getByRole("button", { name: "Batal" }).click();
+
+    // Mobile 390px overflow & sticky footer check on Milestone form too
+    await page.getByRole("button", { name: "Tambah milestone" }).click();
+    const msMobileDialog = page.getByRole("dialog", { name: "Tambah milestone" });
+    await expect(msMobileDialog).toBeVisible();
+    const overflowMs = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflowMs).toBeLessThanOrEqual(0);
+    const critInput = msMobileDialog.getByLabel("Kriteria 1", { exact: true });
+    await critInput.scrollIntoViewIfNeeded();
+    await critInput.focus();
+    const msClearance = await page.evaluate(() => {
+      const footer = document.querySelector<HTMLElement>("[data-sheet-footer]");
+      const active = document.activeElement as HTMLElement | null;
+      if (!footer || !active) return null;
+      return {
+        footerTop: footer.getBoundingClientRect().top,
+        activeBottom: active.getBoundingClientRect().bottom,
+      };
+    });
+    expect(msClearance!.activeBottom).toBeLessThanOrEqual(
+      msClearance!.footerTop + 1,
+    );
+    await msMobileDialog.getByRole("button", { name: "Batal" }).click();
+
+    // --- Finding 12: Sheet shows real reason on concurrent save & validation failure, not connection error ---
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/dev/planning-harness", { waitUntil: "networkidle" });
+    await page.getByRole("tab", { name: "Susun" }).click();
+
+    // 12a. Concurrent save (onSave returns reason: "busy") shows busy message, NOT connection error
+    await page.evaluate(() => {
+      window.__planningHarness!.openControlledTaskSheet("shared-1", {
+        ok: false,
+        reason: "busy",
+        message:
+          "Penyimpanan lain sedang berlangsung. Tunggu sebentar lalu coba lagi.",
+      });
+    });
+    const busyDialog = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(busyDialog).toBeVisible();
+    await busyDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(busyDialog.getByRole("alert")).toContainText(
+      /Penyimpanan lain sedang berlangsung/i,
+    );
+    await expect(busyDialog.getByRole("alert")).not.toContainText(
+      /Periksa koneksi/i,
+    );
+    await busyDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(busyDialog).toBeHidden();
+
+    // 12b. Validation failure returned by onSave (e.g. validation after reconcile) shows exact validation message, NOT connection error
+    await page.evaluate(() => {
+      window.__planningHarness!.openControlledTaskSheet("shared-1", {
+        ok: false,
+        reason: "validation",
+        message: "Dependensi mengacu ke tugas yang tidak tersedia.",
+      });
+    });
+    const valDialog = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(valDialog).toBeVisible();
+    await valDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(valDialog.getByRole("alert")).toContainText(
+      /Dependensi mengacu ke tugas yang tidak tersedia/i,
+    );
+    await expect(valDialog.getByRole("alert")).not.toContainText(
+      /Periksa koneksi/i,
+    );
+    await valDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(valDialog).toBeHidden();
+
+    // 12c. Real connection failure still shows connection message
+    await page.getByRole("button", { name: /Ubah tugas:/ }).first().click();
+    const hDialog = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(hDialog).toBeVisible();
+    await page.evaluate(() => {
+      window.__planningHarness!.setShouldFail(true);
+    });
+    await hDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(hDialog.getByRole("alert")).toContainText(/Periksa koneksi/i);
+    await hDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(hDialog).toBeHidden();
+
+    // --- Review finding 2: successful sheet save clears stale main connection-error banner ---
+    await page.evaluate(() => {
+      window.__planningHarness!.setShouldFail(true);
+    });
+    await page.locator('[data-task-row] input[type="checkbox"]').first().click();
+    const mainErrorBanner = page.locator(".planning-error");
+    await expect(mainErrorBanner).toBeVisible();
+    await expect(mainErrorBanner).toContainText(/Periksa koneksi/i);
+    await expect(page.locator(".planning-save-pill")).toHaveAttribute(
+      "data-state",
+      "error",
+    );
+
+    await page.evaluate(() => {
+      window.__planningHarness!.setShouldFail(false);
+    });
+    await page.getByRole("button", { name: /Ubah tugas:/ }).first().click();
+    const recoverDialog = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(recoverDialog).toBeVisible();
+    await recoverDialog.getByLabel("Judul tugas").fill("Sepakati target baru");
+    await recoverDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(recoverDialog).toBeHidden();
+    await expect(page.locator(".planning-save-pill")).toHaveAttribute(
+      "data-state",
+      "saved",
+    );
+    await expect(mainErrorBanner).toHaveCount(0);
+
+    // --- Review finding 1 (blocking crash): clearing Mulai/Selesai in milestone sheet & Mulai/Tenggat in task sheet never crashes ---
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    await page
+      .getByRole("button", { name: /Ubah milestone:/ })
+      .first()
+      .click();
+    const msClearDialog = page.getByRole("dialog", { name: "Ubah milestone" });
+    await expect(msClearDialog).toBeVisible();
+    const msStart = msClearDialog.getByLabel("Mulai", { exact: true });
+    const msEnd = msClearDialog.getByLabel("Selesai", { exact: true });
+    const origMsStart = await msStart.inputValue();
+    const origMsEnd = await msEnd.inputValue();
+
+    await msStart.fill("");
+    await expect(msClearDialog).toBeVisible();
+    await expect(msClearDialog).toContainText("Rentang tanggal belum lengkap");
+    await msClearDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(msClearDialog.getByRole("alert")).toContainText(
+      /Tanggal mulai milestone/i,
+    );
+
+    await msStart.fill(origMsStart);
+    await msEnd.fill("");
+    await expect(msClearDialog).toBeVisible();
+    await expect(msClearDialog).toContainText("Rentang tanggal belum lengkap");
+    await msClearDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(msClearDialog.getByRole("alert")).toContainText(
+      /Tanggal mulai milestone/i,
+    );
+
+    // Removing a middle criterion row keeps stable DOM identity/state on the row below and moves focus to it (findings 7 & 8)
+    await msEnd.fill(origMsEnd);
+    await msClearDialog.getByRole("button", { name: "Tambah kriteria" }).click();
+    await msClearDialog
+      .getByLabel("Kriteria 2", { exact: true })
+      .fill("Kriteria tengah");
+    await msClearDialog.getByRole("button", { name: "Tambah kriteria" }).click();
+    await msClearDialog
+      .getByLabel("Kriteria 3", { exact: true })
+      .fill("Kriteria terakhir");
+    await msClearDialog.evaluate((dialogEl) => {
+      const rows = dialogEl.querySelectorAll<HTMLTextAreaElement>(
+        "[data-criteria-row] textarea",
+      );
+      const third = rows[2];
+      if (!third) throw new Error("Expected 3 criteria textareas");
+      third.style.height = "120px";
+      (
+        window as unknown as {
+          __preservedCritTextarea?: HTMLTextAreaElement;
+        }
+      ).__preservedCritTextarea = third;
+    });
+    await msClearDialog
+      .getByRole("button", { name: "Hapus kriteria 2" })
+      .click();
+    await expect(
+      msClearDialog.getByLabel("Kriteria 2", { exact: true }),
+    ).toHaveValue("Kriteria terakhir");
+    await expect(
+      msClearDialog.getByLabel("Kriteria 2", { exact: true }),
+    ).toBeFocused();
+    const stableKeyCheck = await page.evaluate(() => {
+      const preserved = (
+        window as unknown as {
+          __preservedCritTextarea?: HTMLTextAreaElement;
+        }
+      ).__preservedCritTextarea;
+      return {
+        isConnected: preserved?.isConnected ?? false,
+        sameAsFocused: document.activeElement === preserved,
+        preservedHeight: preserved?.style.height ?? "",
+      };
+    });
+    expect(stableKeyCheck).toEqual({
+      isConnected: true,
+      sameAsFocused: true,
+      preservedHeight: "120px",
+    });
+    await msClearDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(msClearDialog).toBeHidden();
+
+    // Finding 6: removing last visible dependency chip when draft.dependencies holds a remotely-deleted ID restores focus to search combobox (not <body>)
+    await page
+      .locator('[data-task-row][data-task-id="shared-2"]')
+      .getByRole("button", { name: /Ubah tugas:/ })
+      .click();
+    const chipFocusDialog = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(chipFocusDialog).toBeVisible();
+    await chipFocusDialog.locator('[data-dep-option="shared-3"]').click();
+    await chipFocusDialog.locator('[data-dep-option="shared-5"]').click();
+    await expect(
+      chipFocusDialog.locator('[data-dep-chip="shared-3"]'),
+    ).toBeVisible();
+    await expect(
+      chipFocusDialog.locator('[data-dep-chip="shared-5"]'),
+    ).toBeVisible();
+    await page.evaluate(() => {
+      window.__planningHarness!.applyRemoteTaskDelete("shared-3");
+    });
+    await expect(
+      chipFocusDialog.locator('[data-dep-chip="shared-3"]'),
+    ).toHaveCount(0);
+    const removeShared5Btn = chipFocusDialog
+      .locator('[data-dep-chip="shared-5"] button')
+      .first();
+    await removeShared5Btn.focus();
+    await page.keyboard.press("Enter");
+    await expect(
+      chipFocusDialog.locator('[data-dep-chip="shared-5"]'),
+    ).toHaveCount(0);
+    await expect(
+      chipFocusDialog.getByRole("combobox", { name: "Cari tugas" }),
+    ).toBeFocused();
+    await chipFocusDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(chipFocusDialog).toBeHidden();
+
+    // Task sheet: clearing Mulai (optional) and Tenggat (required) never crashes; validation blocks empty Tenggat
+    await page.getByRole("button", { name: /Ubah tugas:/ }).first().click();
+    const taskClearDialog = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(taskClearDialog).toBeVisible();
+    const taskStart = taskClearDialog.getByLabel("Mulai", { exact: true });
+    const taskDue = taskClearDialog.getByLabel("Tenggat", { exact: true });
+    await taskStart.fill("");
+    await taskDue.fill("");
+    await expect(taskClearDialog).toBeVisible();
+    await taskClearDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(taskClearDialog.getByRole("alert")).toContainText(
+      /Rentang tanggal tugas tidak valid/i,
+    );
+    await taskClearDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(taskClearDialog).toBeHidden();
+    expect(pageErrors).toEqual([]);
   });
 });

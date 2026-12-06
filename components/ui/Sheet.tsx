@@ -7,9 +7,11 @@ type Props = {
   isOpen: boolean;
   onClose: () => void;
   title: string;
+  subtitle?: string;
   children: ReactNode;
   footer?: ReactNode;
   isWide?: boolean;
+  size?: "default" | "wide" | "xl";
 };
 
 /** PRD §10 — bottom sheet di mobile, terpusat di layar lebar. */
@@ -17,9 +19,11 @@ export function Sheet({
   isOpen,
   onClose,
   title,
+  subtitle,
   children,
   footer,
   isWide = false,
+  size,
 }: Props) {
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -84,6 +88,13 @@ export function Sheet({
 
   if (!isOpen) return null;
 
+  const widthClass =
+    size === "xl"
+      ? "max-w-[920px]"
+      : size === "wide" || (!size && isWide)
+        ? "max-w-[620px]"
+        : "max-w-[420px]";
+
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6">
       <button
@@ -99,10 +110,15 @@ export function Sheet({
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className={`relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-surface shadow-sheet outline-none sm:rounded-2xl ${isWide ? "max-w-[620px]" : "max-w-[420px]"}`}
+        className={`relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-surface shadow-sheet outline-none sm:rounded-2xl ${widthClass}`}
       >
-        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-5 py-3 sm:px-6">
-          <h2 className="t-kartu text-ink">{title}</h2>
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-line px-5 py-3 sm:px-6 sm:py-4">
+          <div className="min-w-0">
+            <h2 className="t-kartu text-ink">{title}</h2>
+            {subtitle && (
+              <p className="t-meta mt-0.5 text-muted">{subtitle}</p>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -112,11 +128,17 @@ export function Sheet({
             <Close />
           </button>
         </div>
-        <div className="flex min-h-0 flex-col gap-5 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
+        <div
+          data-sheet-body
+          className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain scroll-pb-6 px-5 py-5 sm:px-6"
+        >
           {children}
         </div>
         {footer && (
-          <div className="shrink-0 border-t border-line bg-surface px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
+          <div
+            data-sheet-footer
+            className="shrink-0 border-t border-line bg-surface px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6"
+          >
             {footer}
           </div>
         )}
