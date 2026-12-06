@@ -4,6 +4,7 @@ import {
   addDays,
   blockedBy,
   canApproveMilestone,
+  formatDateRange,
   isCalendarDate,
   isPlanningData,
   milestoneProgress,
@@ -14,11 +15,14 @@ import {
   removeMilestone,
   removeTask,
   setTaskStatus,
+  toggleTaskCompletion,
   validatePlanning,
   weeklyPlan,
+  type TaskStatus,
 } from "../lib/planning";
 import {
   computeScheduleDiff,
+  createBlankPlanning,
   createWeddingPlanning,
   createWeddingPlanningForDate,
   detectHandEditedMilestones,
@@ -344,6 +348,29 @@ describe("planning schedules and progress", () => {
     expect(layout.stages[0].trunkTop).toBe(79);
     expect(layout.stages[0].rows[0].itemY).toBeGreaterThanOrEqual(79 + MAP.ITOP);
     expect(layout.stages[1].trunkTop).toBe(MAP.SH);
+  });
+  it("returns 0 weeks for an empty plan, formats date ranges consistently, and restores previous task status on untick", () => {
+    const empty = createBlankPlanning("2027-06-15");
+    expect(weeklyPlan(empty)).toEqual([]);
+
+    expect(formatDateRange("2026-11-09", "2026-12-27")).toBe(
+      "9 Nov–27 Des 2026",
+    );
+    expect(formatDateRange("2026-11-09", "2027-02-28")).toBe(
+      "9 Nov 2026–28 Feb 2027",
+    );
+    expect(formatDateRange("2026-11-09", "2026-11-15")).toBe("9–15 Nov 2026");
+    expect(formatDateRange("2026-11-09", "2026-11-09")).toBe("9 Nov 2026");
+
+    const plan = createWeddingPlanningForDate("2027-05-22", "2026-12-06");
+    const taskId = plan.tasks[0].id;
+    const inProg = setTaskStatus(plan, taskId, "in_progress");
+    const prevMap = new Map<string, TaskStatus>();
+    const ticked = toggleTaskCompletion(inProg, taskId, true, prevMap);
+    expect(ticked.tasks[0].status).toBe("done");
+    expect(prevMap.get(taskId)).toBe("in_progress");
+    const unticked = toggleTaskCompletion(ticked, taskId, false, prevMap);
+    expect(unticked.tasks[0].status).toBe("in_progress");
   });
 });
 

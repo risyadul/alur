@@ -67,6 +67,19 @@ export function formatDate(date: string): string {
     timeZone: "UTC",
   }).format(new Date(`${date}T00:00:00Z`));
 }
+export function formatDateRange(start: string, end: string): string {
+  if (start === end) return formatDate(start);
+  if (start.slice(0, 4) !== end.slice(0, 4))
+    return `${formatDate(start)}–${formatDate(end)}`;
+  const startDay = Number(start.slice(8));
+  const endLabel = formatDate(end);
+  if (start.slice(0, 7) === end.slice(0, 7)) return `${startDay}–${endLabel}`;
+  const startMonth = new Intl.DateTimeFormat("id-ID", {
+    month: "short",
+    timeZone: "UTC",
+  }).format(new Date(`${start}T00:00:00Z`));
+  return `${startDay} ${startMonth}–${endLabel}`;
+}
 export function mondayOf(date: string): string {
   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
   return addDays(date, -((weekday + 6) % 7));
@@ -405,6 +418,25 @@ export function setTaskStatus(
     }),
   };
 }
+export function toggleTaskCompletion(
+  plan: PlanningData,
+  id: string,
+  checked: boolean,
+  previousStatuses: Map<string, TaskStatus>,
+): PlanningData {
+  const current = plan.tasks.find((t) => t.id === id);
+  if (!current) return plan;
+  if (checked) {
+    if (current.status !== "done") {
+      previousStatuses.set(id, current.status);
+    }
+    return setTaskStatus(plan, id, "done");
+  }
+  const previous = previousStatuses.get(id);
+  const restored: TaskStatus =
+    previous && previous !== "done" ? previous : "todo";
+  return setTaskStatus(plan, id, restored);
+}
 export function removeTask(plan: PlanningData, id: string): PlanningData {
   return {
     ...plan,
@@ -435,6 +467,7 @@ export function removeMilestone(plan: PlanningData, id: string): PlanningData {
   };
 }
 export function weeklyPlan(plan: PlanningData) {
+  if (!plan.milestones.length && !plan.tasks.length) return [];
   const dates = [
     plan.targetDate,
     ...plan.milestones.map((m) => m.startDate),

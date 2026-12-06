@@ -309,4 +309,163 @@ test.describe("Planning localStorage harness", () => {
       ).toHaveAttribute("aria-expanded", "false");
     }
   });
+
+  test("small bugs: Hapus danger color, Lainnya outside click, Timeline tick, empty plan weeks, calendar year typing, untick restore, date ranges, deep link, async URL revoke", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await clearLocalAlur(page);
+
+    // 1. Empty plan: 0 weeks in Mingguan (no "Minggu 1")
+    await page.getByRole("button", { name: "Buat alur" }).first().click();
+    const blankDialog = page.getByRole("dialog");
+    await blankDialog.locator("select").nth(0).selectOption("planning");
+    await blankDialog.getByLabel("Nama alur").fill("Kosong Minggu");
+    await blankDialog
+      .getByLabel("Tanggal target (wajib)", { exact: true })
+      .fill("2027-06-15");
+    await blankDialog.getByRole("button", { name: "Buat alur" }).click();
+    await page.locator("details.planning-options > summary").click();
+    await page.getByRole("button", { name: "Mingguan" }).click();
+    await expect(page.getByText(/Minggu 1/)).toHaveCount(0);
+    await expect(page.getByText(/Belum ada tugas/)).toBeVisible();
+
+    // 2. Lainnya menu closes on outside click
+    const lainnya = page.locator("details.planning-options");
+    await lainnya.locator("> summary").click();
+    await expect(lainnya).toHaveAttribute("open", "");
+    await page.locator("h1").click();
+    await expect(lainnya).not.toHaveAttribute("open", "");
+
+    // Create wedding plan for remaining checks
+    await page.getByRole("button", { name: "Kembali ke semua alur" }).click();
+    await page.getByRole("button", { name: "Buat alur" }).first().click();
+    const wedDialog = page.getByRole("dialog");
+    await wedDialog.locator("select").nth(0).selectOption("planning");
+    await wedDialog.locator("select").nth(1).selectOption("wedding");
+    await wedDialog.getByRole("button", { name: "22 Mei 2027" }).click();
+    await wedDialog.getByRole("button", { name: /Buat/ }).click();
+    await expect(
+      page.getByRole("heading", { name: "Menuju Pernikahan" }),
+    ).toBeVisible();
+
+    // 3. Date-range formatting uses en-dash without "sampai"
+    await expect(page.locator(".planning-editor-summary").first()).not.toContainText(
+      "sampai",
+    );
+
+    // 4. Hapus button renders danger red, NOT green, and calendar year typing doesn't mangle
+    await page
+      .getByRole("button", { name: /Ubah tugas:/ })
+      .first()
+      .click();
+    const taskDialog = page.getByRole("dialog");
+    const hapusBtn = taskDialog.getByRole("button", { name: "Hapus" });
+    const hapusColor = await hapusBtn.evaluate(
+      (el) => getComputedStyle(el).color,
+    );
+    // --color-danger: #b4552f -> rgb(180, 85, 47); must NOT be green-deep rgb(31, 83, 64)
+    expect(hapusColor).toBe("rgb(180, 85, 47)");
+
+    // Calendar year typing: backspace and type 2028 without mangling to 0202
+    await taskDialog.getByRole("button", { name: "Buka kalender: Tenggat" }).click();
+    const yearInput = taskDialog.getByLabel("Tahun kalender");
+    await yearInput.click();
+    for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Backspace");
+    await expect(yearInput).toHaveValue("202");
+    await page.keyboard.type("8");
+    await expect(yearInput).toHaveValue("2028");
+    await taskDialog
+      .getByRole("button", { name: "Tutup kalender", exact: true })
+      .click();
+
+    // 5. Set task status to in_progress, save, tick done, untick -> restores Berjalan
+    await taskDialog.locator("details.planning-extra-fields > summary").click();
+    await taskDialog.getByLabel("Status").selectOption("in_progress");
+    await taskDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(taskDialog).toBeHidden();
+
+    const firstTaskRow = page.locator(".planning-editor-task").first();
+    await expect(firstTaskRow).toContainText("Berjalan");
+    const firstCheckbox = firstTaskRow.locator('input[type="checkbox"]');
+    await firstCheckbox.check();
+    await expect(firstCheckbox).toBeChecked();
+    await firstCheckbox.uncheck();
+    await expect(firstTaskRow).toContainText("Berjalan");
+
+    // 6. Timeline last month label is not clipped past table right edge
+    await page.getByRole("button", { name: "Jadwal", exact: true }).click();
+    const timelineCheck = await page.evaluate(() => {
+      const table = document.querySelector<HTMLElement>(
+        ".planning-timeline-table",
+      );
+      const labels = Array.from(
+        document.querySelectorAll<HTMLElement>(".planning-timeline-axis-label"),
+      );
+      const last = labels.at(-1);
+      if (!table || !last) return null;
+      const tRect = table.getBoundingClientRect();
+      const lRect = last.getBoundingClientRect();
+      return {
+        labelText: last.textContent,
+        labelRight: lRect.right,
+        tableRight: tRect.right,
+      };
+    });
+    expect(timelineCheck).not.toBeNull();
+    expect(timelineCheck!.labelRight).toBeLessThanOrEqual(
+      timelineCheck!.tableRight + 1,
+    );
+
+    // 7. Deep link to Milestone 4 from Timeline detail sheet opens and scrolls to it
+    await page
+      .getByRole("button", { name: /Finalisasi & pelaksanaan/ })
+      .first()
+      .click();
+    const detailDialog = page.getByRole("dialog");
+    await detailDialog.getByRole("button", { name: "Buka Rencana" }).click();
+    await expect(detailDialog).toBeHidden();
+    const m4Details = page.locator('details[data-milestone-id="M4"]');
+    await expect(m4Details).toHaveAttribute("open", "");
+    await expect(m4Details).toBeInViewport();
+
+    // 8. Export JSON revokes object URL asynchronously (not synchronously)
+    const revokeTiming = await page.evaluate(async () => {
+      let revokedSync = false;
+      let revokedAsync = false;
+      let insideClick = false;
+      const origCreate = URL.createObjectURL.bind(URL);
+      const origRevoke = URL.revokeObjectURL.bind(URL);
+      const origClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        insideClick = true;
+        // suppress actual file download dialog in test
+        setTimeout(() => {
+          insideClick = false;
+        }, 0);
+      };
+      URL.createObjectURL = (obj) => origCreate(obj);
+      URL.revokeObjectURL = (url) => {
+        if (insideClick) revokedSync = true;
+        else revokedAsync = true;
+        return origRevoke(url);
+      };
+      const summary = document.querySelector<HTMLElement>(
+        "details.planning-options > summary",
+      )!;
+      summary.click();
+      const btn = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("details.planning-options button"),
+      ).find((b) => b.textContent?.includes("Ekspor JSON"))!;
+      btn.click();
+      await new Promise((r) => setTimeout(r, 30));
+      HTMLAnchorElement.prototype.click = origClick;
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+      return { revokedSync, revokedAsync };
+    });
+    expect(revokeTiming.revokedSync).toBe(false);
+    expect(revokeTiming.revokedAsync).toBe(true);
+  });
 });

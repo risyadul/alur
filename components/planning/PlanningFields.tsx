@@ -1,20 +1,8 @@
 import type { ReactNode, SelectHTMLAttributes } from "react";
-import { formatDate } from "@/lib/planning";
+import { formatDateRange } from "@/lib/planning";
 import { ChevronDown } from "@/components/ui/icons";
 
-export function formatDateRange(start: string, end: string): string {
-  if (start === end) return formatDate(start);
-  if (start.slice(0, 4) !== end.slice(0, 4))
-    return `${formatDate(start)} sampai ${formatDate(end)}`;
-  const startDay = Number(start.slice(8));
-  const endLabel = formatDate(end);
-  if (start.slice(0, 7) === end.slice(0, 7)) return `${startDay}–${endLabel}`;
-  const startMonth = new Intl.DateTimeFormat("id-ID", {
-    month: "short",
-    timeZone: "UTC",
-  }).format(new Date(`${start}T00:00:00Z`));
-  return `${startDay} ${startMonth}–${endLabel}`;
-}
+export { formatDateRange };
 export const CONTROL =
   "planning-control min-h-11 min-w-0 w-full rounded-lg border border-[#8b857b] bg-surface px-3 py-2 text-base text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green sm:text-sm";
 

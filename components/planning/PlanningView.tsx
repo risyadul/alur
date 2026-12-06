@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { PlanningFlow } from "@/lib/types";
 import type { StorageStatus } from "@/lib/storage";
 import {
@@ -13,8 +13,10 @@ import {
   progress,
   reconcileMilestoneApprovals,
   todayDate,
+  toggleTaskCompletion,
   validatePlanning,
   type PlanningData,
+  type TaskStatus,
 } from "@/lib/planning";
 import {
   computeScheduleDiff,
@@ -63,6 +65,15 @@ type Props = {
   storageStatus: StorageStatus;
 };
 
+function readInitialMilestoneLink(plan: PlanningData): string | null {
+  if (typeof window === "undefined") return null;
+  const hashMatch = window.location.hash.match(/^#milestone=(.+)$/);
+  const queryId = new URLSearchParams(window.location.search).get("milestone");
+  const candidate = hashMatch ? decodeURIComponent(hashMatch[1]) : queryId;
+  if (!candidate) return null;
+  return plan.milestones.some((m) => m.id === candidate) ? candidate : null;
+}
+
 export function PlanningView({
   flow,
   onSave,
@@ -77,6 +88,54 @@ export function PlanningView({
   function setTab(next: Tab) {
     setActiveTab(next);
     window.scrollTo({ top: 0 });
+  }
+  const optionsRef = useRef<HTMLDetailsElement>(null);
+  const previousStatusRef = useRef<Map<string, TaskStatus>>(new Map());
+  const [openMilestoneIds, setOpenMilestoneIds] = useState<Set<string>>(() => {
+    const initial = new Set<string>();
+    const linked = readInitialMilestoneLink(plan);
+    if (linked) initial.add(linked);
+    else if (plan.milestones[0]) initial.add(plan.milestones[0].id);
+    return initial;
+  });
+  const [focusedMilestone, setFocusedMilestone] = useState<{
+    id: string;
+    seq: number;
+  } | null>(() => {
+    const linked = readInitialMilestoneLink(plan);
+    return linked ? { id: linked, seq: 1 } : null;
+  });
+
+  useEffect(() => {
+    const handlePointerDown = (event: PointerEvent) => {
+      const el = optionsRef.current;
+      if (el?.open && !el.contains(event.target as Node)) {
+        el.open = false;
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, []);
+
+  function openMilestoneInEditor(milestoneId: string) {
+    setSelectedId(null);
+    setOpenMilestoneIds((prev) => {
+      const next = new Set(prev);
+      next.add(milestoneId);
+      return next;
+    });
+    setActiveTab("susun");
+    setFocusedMilestone((prev) => ({
+      id: milestoneId,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+    if (typeof window !== "undefined") {
+      window.history.replaceState(
+        null,
+        "",
+        `${window.location.pathname}${window.location.search}#milestone=${encodeURIComponent(milestoneId)}`,
+      );
+    }
   }
   const [milestoneFilter, setMilestoneFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
@@ -186,6 +245,11 @@ export function PlanningView({
     saveStatus =
       "Penyimpanan tidak tersedia. Ekspor JSON untuk menyimpan salinan sesi ini.";
   if (busy) saveStatus = "Menyimpan perubahan…";
+  function handleToggleTask(taskId: string, checked: boolean) {
+    void save(
+      toggleTaskCompletion(plan, taskId, checked, previousStatusRef.current),
+    );
+  }
   function exportJson() {
     const url = URL.createObjectURL(
       new Blob(
@@ -202,8 +266,10 @@ export function PlanningView({
     const a = document.createElement("a");
     a.href = url;
     a.download = `${flow.name.replace(/[^a-z0-9-]/gi, "-")}.json`;
+    document.body.append(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
   }
   const hasFilters = !!(milestoneFilter || priorityFilter || statusFilter);
   return (
@@ -230,6 +296,7 @@ export function PlanningView({
           </div>
           <div className="planning-actions">
             <details
+              ref={optionsRef}
               className="planning-options"
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
@@ -378,6 +445,7 @@ export function PlanningView({
             plan={plan}
             busy={busy}
             onSave={save}
+            onToggleTask={handleToggleTask}
             onSelectMilestone={setSelectedId}
             onTimeline={() => setTab("timeline")}
             onWeekly={() => setTab("mingguan")}
@@ -422,6 +490,7 @@ export function PlanningView({
           <PlanningEditor
             plan={plan}
             onSave={save}
+            onToggleTask={handleToggleTask}
             busy={busy}
             resetReasons={resetReasons}
             onDismissResetReason={(milestoneId) =>
@@ -431,6 +500,17 @@ export function PlanningView({
                 return next;
               })
             }
+            openMilestoneIds={openMilestoneIds}
+            onToggleMilestoneOpen={(milestoneId, isOpen) =>
+              setOpenMilestoneIds((prev) => {
+                if (prev.has(milestoneId) === isOpen) return prev;
+                const next = new Set(prev);
+                if (isOpen) next.add(milestoneId);
+                else next.delete(milestoneId);
+                return next;
+              })
+            }
+            focusedMilestone={focusedMilestone}
           />
         )}
         {(tab === "timeline" || tab === "mingguan") && (
@@ -516,6 +596,7 @@ export function PlanningView({
                 tasks={tasks}
                 busy={busy}
                 onSave={save}
+                onToggleTask={handleToggleTask}
                 hasFilters={hasFilters}
               />
             )}
@@ -918,10 +999,7 @@ export function PlanningView({
           selected && (
             <Button
               className="w-full"
-              onClick={() => {
-                setSelectedId(null);
-                setTab("susun");
-              }}
+              onClick={() => openMilestoneInEditor(selected.id)}
             >
               Buka Rencana
             </Button>
@@ -931,8 +1009,7 @@ export function PlanningView({
         {selected && (
           <>
             <p className="t-body text-muted">
-              {formatDate(selected.startDate)} sampai{" "}
-              {formatDate(selected.endDate)}
+              {formatDateRange(selected.startDate, selected.endDate)}
             </p>
             {selected.description && (
               <p className="t-body">{selected.description}</p>

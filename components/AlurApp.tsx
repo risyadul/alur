@@ -571,8 +571,8 @@ export function AlurApp({ initialFlowId = null }: Props) {
         </p>
         <div className="flex gap-2.5 pt-1">
           <Button
-            variant="teks"
-            className="flex-1 text-danger"
+            variant="teks-bahaya"
+            className="flex-1"
             onClick={handleRemoveItem}
           >
             Hapus isi
