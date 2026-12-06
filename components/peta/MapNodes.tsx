@@ -117,6 +117,7 @@ export function StageNode({
 type ItemNodeProps = {
   text: string;
   isDone: boolean;
+  isAttention?: boolean;
   /** Dibaca PetaCanvas lewat querySelector saat mengukur tinggi (PRD §7.2). */
   measureKey: string;
 };
@@ -128,13 +129,23 @@ type ItemNodeProps = {
  * html-to-image meng-clone subtree SVG apa adanya tanpa meng-inline computed style, jadi
  * warna berbasis kelas hilang di ekspor PNG (alasan sama dengan garis peta di MapEdges).
  */
-export function ItemNode({ text, isDone, measureKey }: ItemNodeProps) {
+export function ItemNode({
+  text,
+  isDone,
+  isAttention = false,
+  measureKey,
+}: ItemNodeProps) {
   const green = readMapEdgeColors().flow;
 
   return (
     <div
       data-measure-key={measureKey}
-      className="flex min-h-[40px] w-[150px] items-center gap-1.5 rounded-[10px] border border-line bg-surface px-3 py-[9px] shadow-node"
+      data-attention={isAttention ? "late" : undefined}
+      className={
+        isAttention
+          ? "flex min-h-[40px] w-[150px] items-center gap-1.5 rounded-[10px] border border-[#e6cf9f] bg-amber-soft px-3 py-[9px] shadow-[inset_2px_0_0_var(--color-amber-rule),var(--shadow-node)]"
+          : "flex min-h-[40px] w-[150px] items-center gap-1.5 rounded-[10px] border border-line bg-surface px-3 py-[9px] shadow-node"
+      }
     >
       {isDone && (
         <svg
@@ -152,25 +163,49 @@ export function ItemNode({ text, isDone, measureKey }: ItemNodeProps) {
           <path d="M20 6 9 17l-5-5" />
         </svg>
       )}
-      <span className={`t-isi ${isDone ? "text-muted line-through" : "text-ink"}`}>{text}</span>
+      <span
+        className={`t-isi ${
+          isDone
+            ? "text-muted line-through"
+            : isAttention
+              ? "text-amber-ink"
+              : "text-ink"
+        }`}
+      >
+        {text}
+      </span>
     </div>
   );
 }
 
 type DescNodeProps = {
   text: string;
+  isAttention?: boolean;
   measureKey: string;
 };
 
 /** Lebar tetap 210 (DW); node tersendiri, bukan menyatu dengan isinya — PRD §4. */
-export function DescNode({ text, measureKey }: DescNodeProps) {
+export function DescNode({
+  text,
+  isAttention = false,
+  measureKey,
+}: DescNodeProps) {
   return (
     <div
       data-measure-key={measureKey}
-      className="flex min-h-[40px] w-[210px] items-center rounded-[10px] border border-line-2 bg-surface px-3 py-[9px] shadow-node"
+      data-attention={isAttention ? "late" : undefined}
+      className={
+        isAttention
+          ? "flex min-h-[40px] w-[210px] items-center rounded-[10px] border border-[#e6cf9f] bg-amber-soft px-3 py-[9px] shadow-[inset_2px_0_0_var(--color-amber-rule),var(--shadow-node)]"
+          : "flex min-h-[40px] w-[210px] items-center rounded-[10px] border border-line-2 bg-surface px-3 py-[9px] shadow-node"
+      }
     >
       {/* pre-line: pertahankan newline yang diketik pengguna; tetap membungkus di lebar tetap. */}
-      <span className="t-desk whitespace-pre-line text-muted">{text}</span>
+      <span
+        className={`t-desk whitespace-pre-line ${isAttention ? "text-amber-ink" : "text-muted"}`}
+      >
+        {text}
+      </span>
     </div>
   );
 }

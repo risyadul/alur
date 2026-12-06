@@ -1,24 +1,33 @@
 import { useState } from "react";
 import {
   addDays,
+  blockedBy,
   dayNumber,
   formatDate,
   formatDateRange,
+  formatTaskDue,
+  milestoneProgress,
   mondayOf,
+  TASK_PRIORITY_LABELS,
+  TASK_STATUS_LABELS,
   type PlanningData,
   type PlanningTask,
 } from "@/lib/planning";
+import { MilestoneHeader } from "./MilestoneHeader";
 import { PlanningField, PlanningSelect } from "./PlanningFields";
 
 type Props = {
   plan: PlanningData;
   tasks: PlanningTask[];
+  today: string;
   milestoneId: string;
   onSelectMilestone: (id: string) => void;
 };
+
 export function PlanningTimeline({
   plan,
   tasks,
+  today,
   onSelectMilestone,
   milestoneId,
 }: Props) {
@@ -41,7 +50,7 @@ export function PlanningTimeline({
     for (let date = from; date <= to; date = addDays(date, 7))
       ticks.push({ date, label: formatDate(date).replace(/ 20\d\d$/, "") });
   } else {
-    for (let date = from; date <= to;) {
+    for (let date = from; date <= to; ) {
       ticks.push({
         date,
         label: new Intl.DateTimeFormat("id-ID", {
@@ -76,7 +85,7 @@ export function PlanningTimeline({
     <section>
       <div className="planning-section-heading flex-wrap">
         <div>
-          <h2>Jadwal</h2>
+          <h2>Timeline</h2>
           <p>Tanggal milestone dan tugas dalam satu tampilan.</p>
         </div>
         <div className="flex flex-wrap items-end gap-4">
@@ -103,9 +112,7 @@ export function PlanningTimeline({
       {!plan.milestones.length ? (
         <div className="planning-empty">
           <h3>Belum ada jadwal milestone</h3>
-          <p>
-            Tambahkan milestone dan tanggalnya di Rencana.
-          </p>
+          <p>Tambahkan milestone dan tanggalnya di Susun.</p>
         </div>
       ) : (
         <div
@@ -135,76 +142,106 @@ export function PlanningTimeline({
                 ))}
               </div>
             </div>
-            {milestones.map((m) => (
-              <div key={m.id} className="planning-timeline-row">
-                <button
-                  onClick={() => onSelectMilestone(m.id)}
-                  className="planning-timeline-label text-left"
+            {milestones.map((m) => {
+              const planIndex = plan.milestones.findIndex((x) => x.id === m.id);
+              const progress = milestoneProgress(plan, m.id);
+              return (
+                <div
+                  key={m.id}
+                  className="planning-timeline-row planning-timeline-row--milestone"
                 >
-                  <span className="planning-timeline-title">{m.name}</span>
-                  <span className="planning-timeline-meta">
-                    {formatDateRange(m.startDate, m.endDate)}
-                  </span>
-                </button>
-                <div className="planning-timeline-axis">
-                  {grid}
                   <button
+                    type="button"
                     onClick={() => onSelectMilestone(m.id)}
-                    aria-label={`${m.name}, ${formatDateRange(m.startDate, m.endDate)}`}
-                    className="planning-timeline-bar"
-                    style={bar(m.startDate, m.endDate)}
+                    className="planning-timeline-label planning-timeline-label--milestone text-left"
                   >
-                    {m.name}
+                    <MilestoneHeader
+                      milestone={m}
+                      index={planIndex}
+                      plan={plan}
+                      variant="timeline"
+                    />
                   </button>
-                </div>
-              </div>
-            ))}
-            {showTasks &&
-              tasks.map((task) => (
-                <div key={task.id} className="planning-timeline-row">
-                  <div className="planning-timeline-label">
-                    <span className="planning-timeline-title">
-                      {task.title}
-                    </span>
-                    <time
-                      dateTime={task.dueDate}
-                      className="planning-timeline-meta"
-                    >
-                      Tenggat {formatDate(task.dueDate)}
-                    </time>
-                    <span className="planning-timeline-meta">
-                      {task.priority} ·{" "}
-                      {task.status === "done"
-                        ? "Selesai"
-                        : task.status === "in_progress"
-                          ? "Berjalan"
-                          : "Belum dimulai"}
-                    </span>
-                    {task.dependencies.length > 0 && (
-                      <span className="planning-timeline-meta">
-                        Bergantung pada{" "}
-                        {task.dependencies
-                          .map(
-                            (id) => plan.tasks.find((t) => t.id === id)?.title,
-                          )
-                          .join(", ")}
-                      </span>
-                    )}
-                  </div>
                   <div className="planning-timeline-axis">
                     {grid}
-                    <div
-                      className="planning-timeline-taskbar"
-                      data-status={task.status}
-                      role="img"
-                      aria-label={`${task.title}, tenggat ${formatDate(task.dueDate)}`}
-                      style={bar(task.startDate || task.dueDate, task.dueDate)}
+                    <button
+                      type="button"
+                      onClick={() => onSelectMilestone(m.id)}
+                      aria-label={`${m.name}, ${formatDateRange(m.startDate, m.endDate)}, ${progress.percent}% selesai`}
+                      className="planning-timeline-bar"
+                      style={bar(m.startDate, m.endDate)}
                     >
-                      <span className="planning-timeline-due" />
-                    </div>
+                      <span
+                        className="planning-timeline-bar-fill"
+                        style={{ width: `${progress.percent}%` }}
+                        aria-hidden="true"
+                      />
+                      <span className="planning-timeline-bar-label">
+                        {m.name}
+                      </span>
+                    </button>
                   </div>
                 </div>
-              ))}
+              );
+            })}
+            {showTasks &&
+              tasks.map((task) => {
+                const due = formatTaskDue(task, today);
+                const blockers =
+                  task.status !== "done" ? blockedBy(plan, task) : [];
+                return (
+                  <div
+                    key={task.id}
+                    className={`planning-timeline-row${due.isLate ? " is-late" : ""}`}
+                    data-attention={due.isLate ? "late" : undefined}
+                    data-timeline-task-id={task.id}
+                  >
+                    <div
+                      className="planning-timeline-label"
+                      data-attention={due.isLate ? "late" : undefined}
+                    >
+                      <span
+                        className={`planning-timeline-title${task.status === "done" ? " text-muted line-through" : ""}`}
+                      >
+                        {task.title}
+                      </span>
+                      <time
+                        dateTime={task.dueDate}
+                        className={`planning-timeline-meta${due.isLate ? " is-late" : ""}`}
+                      >
+                        {due.isLate || due.isToday
+                          ? due.text
+                          : `Tenggat ${due.text}`}
+                      </time>
+                      <span className="planning-timeline-meta">
+                        {TASK_PRIORITY_LABELS[task.priority]} ·{" "}
+                        {TASK_STATUS_LABELS[task.status]}
+                      </span>
+                      {blockers.length > 0 && (
+                        <span className="planning-timeline-meta planning-timeline-wait">
+                          Menunggu: {blockers.map((t) => t.title).join(", ")}
+                        </span>
+                      )}
+                    </div>
+                    <div className="planning-timeline-axis">
+                      {grid}
+                      <div
+                        className="planning-timeline-taskbar"
+                        data-status={task.status}
+                        data-attention={due.isLate ? "late" : undefined}
+                        role="img"
+                        aria-label={`${task.title}, ${due.isLate ? due.text : `tenggat ${formatDate(task.dueDate)}`}`}
+                        style={bar(
+                          task.startDate || task.dueDate,
+                          task.dueDate,
+                        )}
+                      >
+                        <span className="planning-timeline-due" />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
           </div>
         </div>
       )}
@@ -220,6 +257,10 @@ export function PlanningTimeline({
         <span>
           <i data-status="done" />
           Selesai
+        </span>
+        <span>
+          <i data-attention="late" />
+          Terlambat
         </span>
         <span>Garis ujung menandai tenggat tugas.</span>
       </div>
