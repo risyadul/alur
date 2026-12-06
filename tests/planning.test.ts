@@ -19,6 +19,7 @@ import {
   hasExistingDraftCycle,
   isCalendarDate,
   isPlanningData,
+  isSameDependencyDraft,
   isTaskLate,
   mergeEditedTask,
   MILESTONE_STATUS_LABELS,
@@ -1384,11 +1385,43 @@ describe("planning header and navigation helpers", () => {
       expect(cyclicGroups.existingCycleWarning).toBe(
         EXISTING_DRAFT_CYCLE_WARNING,
       );
+      expect(cyclicGroups.existingCycleWarning).toMatch(/tidak bisa disimpan/i);
       const t4Candidate = cyclicGroups.groups
         .flatMap((g) => g.candidates)
         .find((c) => c.task.id === "t4");
       expect(t4Candidate?.disabled).toBe(false);
       expect(t4Candidate?.cycleReason).toBeNull();
+    });
+
+    it("ignores unrelated draft fields in isSameDependencyDraft so DependencyPicker skips redundant recomputation (finding 9)", () => {
+      const plan = createWeddingPlanning("may");
+      const base = plan.tasks[0];
+      expect(
+        isSameDependencyDraft(base, {
+          ...base,
+          notes: "Catatan baru",
+          expectedOutput: "Hasil baru",
+          assignee: "Nadia",
+        }),
+      ).toBe(true);
+      expect(
+        isSameDependencyDraft(base, { ...base, title: "Judul berubah" }),
+      ).toBe(false);
+      expect(
+        isSameDependencyDraft(base, {
+          ...base,
+          dependencies: [...base.dependencies, plan.tasks[1].id],
+        }),
+      ).toBe(false);
+      expect(
+        isSameDependencyDraft(base, {
+          ...base,
+          milestoneIds: [...base.milestoneIds, "M2"],
+        }),
+      ).toBe(false);
+      expect(
+        isSameDependencyDraft(base, { ...base, dueDate: "2027-05-01" }),
+      ).toBe(false);
     });
 
     it("guards date formatters and taskLateDays against empty or invalid draft dates", () => {

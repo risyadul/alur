@@ -2017,7 +2017,7 @@ test.describe("Planning localStorage harness", () => {
                 {
                   id: "t1",
                   title: "Adakan pertemuan keluarga",
-                  milestoneIds: ["M1"],
+                  milestoneIds: ["M1", "M2"],
                   priority: "P0",
                   status: "done",
                   startDate: "2026-11-23",
@@ -2154,6 +2154,11 @@ test.describe("Planning localStorage harness", () => {
     await expect(combobox).toHaveAttribute("aria-activedescendant", /opt-t3$/);
     await combobox.press("Enter");
     await expect(dialog.locator('[data-dep-chip="t3"]')).toHaveCount(0);
+
+    // Multi-milestone search (finding 5): searching secondary milestone name ("Persiapan acara") finds t1 (grouped under M1, also linked to M2)
+    await combobox.fill("Persiapan acara");
+    await expect(listbox.locator('[data-dep-option="t1"]')).toBeVisible();
+    await expect(listbox.locator('[data-dep-option="t4"]')).toBeVisible();
 
     // Search + keyboard navigation (ArrowDown + Enter) selects valid candidate t4
     await combobox.fill("gedung");
@@ -2550,7 +2555,7 @@ test.describe("Planning localStorage harness", () => {
       /Tanggal mulai milestone/i,
     );
 
-    // Removing a middle criterion row keeps stable keys and moves focus to the next row
+    // Removing a middle criterion row keeps stable DOM identity/state on the row below and moves focus to it (findings 7 & 8)
     await msEnd.fill(origMsEnd);
     await msClearDialog.getByRole("button", { name: "Tambah kriteria" }).click();
     await msClearDialog
@@ -2560,6 +2565,19 @@ test.describe("Planning localStorage harness", () => {
     await msClearDialog
       .getByLabel("Kriteria 3", { exact: true })
       .fill("Kriteria terakhir");
+    await msClearDialog.evaluate((dialogEl) => {
+      const rows = dialogEl.querySelectorAll<HTMLTextAreaElement>(
+        "[data-criteria-row] textarea",
+      );
+      const third = rows[2];
+      if (!third) throw new Error("Expected 3 criteria textareas");
+      third.style.height = "120px";
+      (
+        window as unknown as {
+          __preservedCritTextarea?: HTMLTextAreaElement;
+        }
+      ).__preservedCritTextarea = third;
+    });
     await msClearDialog
       .getByRole("button", { name: "Hapus kriteria 2" })
       .click();
@@ -2569,8 +2587,60 @@ test.describe("Planning localStorage harness", () => {
     await expect(
       msClearDialog.getByLabel("Kriteria 2", { exact: true }),
     ).toBeFocused();
+    const stableKeyCheck = await page.evaluate(() => {
+      const preserved = (
+        window as unknown as {
+          __preservedCritTextarea?: HTMLTextAreaElement;
+        }
+      ).__preservedCritTextarea;
+      return {
+        isConnected: preserved?.isConnected ?? false,
+        sameAsFocused: document.activeElement === preserved,
+        preservedHeight: preserved?.style.height ?? "",
+      };
+    });
+    expect(stableKeyCheck).toEqual({
+      isConnected: true,
+      sameAsFocused: true,
+      preservedHeight: "120px",
+    });
     await msClearDialog.getByRole("button", { name: "Batal" }).click();
     await expect(msClearDialog).toBeHidden();
+
+    // Finding 6: removing last visible dependency chip when draft.dependencies holds a remotely-deleted ID restores focus to search combobox (not <body>)
+    await page
+      .locator('[data-task-row][data-task-id="shared-2"]')
+      .getByRole("button", { name: /Ubah tugas:/ })
+      .click();
+    const chipFocusDialog = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(chipFocusDialog).toBeVisible();
+    await chipFocusDialog.locator('[data-dep-option="shared-3"]').click();
+    await chipFocusDialog.locator('[data-dep-option="shared-5"]').click();
+    await expect(
+      chipFocusDialog.locator('[data-dep-chip="shared-3"]'),
+    ).toBeVisible();
+    await expect(
+      chipFocusDialog.locator('[data-dep-chip="shared-5"]'),
+    ).toBeVisible();
+    await page.evaluate(() => {
+      window.__planningHarness!.applyRemoteTaskDelete("shared-3");
+    });
+    await expect(
+      chipFocusDialog.locator('[data-dep-chip="shared-3"]'),
+    ).toHaveCount(0);
+    const removeShared5Btn = chipFocusDialog
+      .locator('[data-dep-chip="shared-5"] button')
+      .first();
+    await removeShared5Btn.focus();
+    await page.keyboard.press("Enter");
+    await expect(
+      chipFocusDialog.locator('[data-dep-chip="shared-5"]'),
+    ).toHaveCount(0);
+    await expect(
+      chipFocusDialog.getByRole("combobox", { name: "Cari tugas" }),
+    ).toBeFocused();
+    await chipFocusDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(chipFocusDialog).toBeHidden();
 
     // Task sheet: clearing Mulai (optional) and Tenggat (required) never crashes; validation blocks empty Tenggat
     await page.getByRole("button", { name: /Ubah tugas:/ }).first().click();
