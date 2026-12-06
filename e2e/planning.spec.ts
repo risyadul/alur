@@ -117,7 +117,13 @@ test.describe("Planning localStorage harness", () => {
     ).toBeVisible();
     await expect(previewDialog.getByText(/Persiapan awal/).first()).toBeVisible();
 
-    // Lists changed milestones and tasks directly (not hidden) with deltas
+    // Lists changed milestones and tasks directly (not hidden or flex-collapsed) with deltas
+    const milestoneTableBox = await previewDialog
+      .locator(".planning-diff-wrap")
+      .first()
+      .boundingBox();
+    expect(milestoneTableBox).not.toBeNull();
+    expect(milestoneTableBox!.height).toBeGreaterThan(100);
     await expect(previewDialog.getByText(/−56 hari/).first()).toBeVisible();
     await expect(
       previewDialog.getByText("Pelaksanaan akad dan walimah"),

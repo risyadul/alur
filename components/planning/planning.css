@@ -567,6 +567,7 @@
   color: var(--planning-secondary);
 }
 .planning-diff-wrap {
+  flex-shrink: 0;
   overflow-x: auto;
   border: 1px solid var(--planning-rule);
   border-radius: 10px;
