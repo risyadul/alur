@@ -37,4 +37,48 @@ test.describe("Planning localStorage harness", () => {
     expect(stored).toContain("Uji Lokal");
     expect(errors).toEqual([]);
   });
+
+  test("wedding template picks relative date with quick chips, warning, and <2w refusal", async ({
+    page,
+  }) => {
+    await clearLocalAlur(page);
+    await page.getByRole("button", { name: "Buat alur" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.locator("select").nth(0).selectOption("planning");
+    await dialog.locator("select").nth(1).selectOption("wedding");
+
+    // Quick-pick chips for 27 Mar 2027 and 22 Mei 2027 exist
+    const chipMar = dialog.getByRole("button", { name: "27 Mar 2027" });
+    const chipMay = dialog.getByRole("button", { name: "22 Mei 2027" });
+    await expect(chipMar).toBeVisible();
+    await expect(chipMay).toBeVisible();
+
+    // Date < 2 weeks away is refused
+    const dateInput = dialog.getByLabel("Tanggal pernikahan", { exact: true });
+    await dateInput.fill("2026-12-10");
+    await expect(dialog.getByText(/minimal 2 minggu/i)).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: /Buat/ }),
+    ).toBeDisabled();
+
+    // Quick-pick 27 Mar 2027 shows too-few-weeks warning (< 20 weeks from 2026-12-06)
+    await chipMar.click();
+    await expect(dateInput).toHaveValue("2027-03-27");
+    await expect(dialog.getByText(/Terlalu sedikit minggu/i)).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: /Buat/ }),
+    ).toBeEnabled();
+
+    // Custom date > 28 weeks away shows full schedule OK and creates plan with 0 overdue tasks
+    await dateInput.fill("2027-10-16");
+    await expect(dialog.getByText(/Cukup untuk jadwal template penuh/i)).toBeVisible();
+    await dialog.getByRole("button", { name: /Buat/ }).click();
+
+    await expect(
+      page.getByRole("heading", { name: "Menuju Pernikahan" }),
+    ).toBeVisible();
+    await expect(page.getByText("Target 16 Okt 2027")).toBeVisible();
+    // Must not start with overdue tasks
+    await expect(page.getByText(/Terlambat/)).toHaveCount(0);
+  });
 });

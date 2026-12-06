@@ -16,7 +16,10 @@ import {
 } from "../lib/planning";
 import {
   createWeddingPlanning,
+  createWeddingPlanningForDate,
   proposeScenario,
+  WEDDING_QUICK_DATES,
+  weddingScheduleFeasibility,
 } from "../lib/planning-template";
 
 describe("planning schedules and progress", () => {
@@ -69,6 +72,66 @@ describe("planning schedules and progress", () => {
         .map((s) => s.items.filter((t) => t.done).length),
     ).toEqual([1, 1]);
     expect(plan.tasks[0].status).toBe("todo");
+  });
+  it("computes wedding template dates backwards from any chosen wedding date with compression and refusal under 2 weeks", () => {
+    expect(WEDDING_QUICK_DATES.map((q) => q.date)).toEqual([
+      "2027-03-27",
+      "2027-05-22",
+    ]);
+
+    // Refuses dates less than 14 days away
+    expect(weddingScheduleFeasibility("2026-12-19", "2026-12-06")).toMatchObject({
+      level: "err",
+      days: 13,
+      weeks: 1,
+    });
+    expect(() =>
+      createWeddingPlanningForDate("2026-12-19", "2026-12-06"),
+    ).toThrow(/2 minggu/);
+
+    // Too few weeks (< 20 weeks): warns and compresses starting from anchorDate
+    expect(weddingScheduleFeasibility("2027-03-27", "2026-12-06")).toMatchObject({
+      level: "warn",
+      weeks: 15,
+      compressed: true,
+    });
+    const tightPlan = createWeddingPlanningForDate("2027-03-27", "2026-12-06");
+    expect(validatePlanning(tightPlan)).toBeNull();
+    expect(isPlanningData(tightPlan)).toBe(true);
+    expect(tightPlan.targetDate).toBe("2027-03-27");
+    expect(tightPlan.scenarioId).toBe("march");
+    expect(tightPlan.milestones[0].startDate).toBe("2026-12-06");
+    expect(tightPlan.milestones[3].endDate).toBe("2027-03-27");
+    expect(
+      tightPlan.tasks.every(
+        (t) =>
+          (t.startDate ?? t.dueDate) >= "2026-12-06" &&
+          t.dueDate <= "2027-03-27",
+      ),
+    ).toBe(true);
+
+    // Full 28+ weeks away: computes backwards without compression
+    expect(weddingScheduleFeasibility("2027-09-18", "2026-12-06")).toMatchObject({
+      level: "ok",
+      compressed: false,
+    });
+    const customPlan = createWeddingPlanningForDate("2027-09-18", "2026-12-06");
+    expect(validatePlanning(customPlan)).toBeNull();
+    expect(isPlanningData(customPlan)).toBe(true);
+    expect(customPlan.targetDate).toBe("2027-09-18");
+    expect(customPlan.scenarioId).toBeUndefined();
+    expect(customPlan.milestones[0].startDate).toBe("2027-03-08");
+    expect(customPlan.milestones[1].startDate).toBe("2027-03-08");
+    expect(customPlan.milestones[3].endDate).toBe("2027-09-18");
+    expect(customPlan.tasks.every((t) => t.dueDate >= "2027-03-08")).toBe(true);
+    expect(
+      customPlan.tasks.map((t) => t.id).filter((id) => id.startsWith("shared-")),
+    ).toHaveLength(16);
+    expect(
+      customPlan.tasks
+        .map((t) => t.id)
+        .filter((id) => id.startsWith("followup-")),
+    ).toHaveLength(15);
   });
   it("preserves work, IDs and custom tasks across scenario changes and round trips", () => {
     let plan = createWeddingPlanning("march");
