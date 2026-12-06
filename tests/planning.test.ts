@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   addDays,
   blockedBy,
+  canApproveMilestone,
   isCalendarDate,
   isPlanningData,
   milestoneProgress,
   milestoneStatus,
   planningStages,
   progress,
+  reconcileMilestoneApprovals,
   removeMilestone,
   removeTask,
   setTaskStatus,
@@ -242,6 +244,86 @@ describe("planning schedules and progress", () => {
     );
     plan.milestones[0].manuallyApproved = true;
     expect(milestoneStatus(plan, plan.milestones[0])).toBe("Selesai");
+  });
+  it("gates Kriteria selesai approval and auto-resets with explanation on task reopen or unfinished task addition", () => {
+    const plan = createWeddingPlanningForDate("2027-05-22", "2026-12-06");
+    const m1 = plan.milestones[0];
+
+    // Initially tasks are incomplete -> cannot approve, explains remaining tasks
+    const initial = canApproveMilestone(plan, m1);
+    expect(initial.canApprove).toBe(false);
+    expect(initial.remainingTasks).toBeGreaterThan(0);
+    expect(initial.reason).toMatch(/Selesaikan \d+ tugas lagi/);
+
+    // Complete all M1 tasks
+    const allM1Done: typeof plan = {
+      ...plan,
+      tasks: plan.tasks.map((t) =>
+        t.milestoneIds.includes("M1") ? { ...t, status: "done" } : t,
+      ),
+    };
+    expect(canApproveMilestone(allM1Done, allM1Done.milestones[0]).canApprove).toBe(true);
+
+    // Without criteria, cannot approve even if all tasks are done
+    const noCriteria: typeof plan = {
+      ...allM1Done,
+      milestones: allM1Done.milestones.map((m) =>
+        m.id === "M1" ? { ...m, definitionOfDone: [] } : m,
+      ),
+    };
+    const noCritCheck = canApproveMilestone(noCriteria, noCriteria.milestones[0]);
+    expect(noCritCheck.canApprove).toBe(false);
+    expect(noCritCheck.reason).toMatch(/minimal satu kriteria/i);
+
+    // Approve M1
+    const approved: typeof plan = {
+      ...allM1Done,
+      milestones: allM1Done.milestones.map((m) =>
+        m.id === "M1" ? { ...m, manuallyApproved: true } : m,
+      ),
+    };
+
+    // Reopening a done task resets approval and returns an inline explanation
+    const reopenedTask = approved.tasks.find((t) => t.milestoneIds.includes("M1"))!;
+    const afterReopen = setTaskStatus(approved, reopenedTask.id, "todo");
+    expect(afterReopen.milestones[0].manuallyApproved).toBe(false);
+    const reopenRec = reconcileMilestoneApprovals(approved, afterReopen);
+    expect(reopenRec.plan.milestones[0].manuallyApproved).toBe(false);
+    expect(reopenRec.resets).toHaveLength(1);
+    expect(reopenRec.resets[0].milestoneId).toBe("M1");
+    expect(reopenRec.resets[0].reason).toContain(reopenedTask.title);
+    expect(reopenRec.resets[0].reason).toMatch(/dibuka ulang/i);
+
+    // Adding an unfinished task to an approved milestone resets approval with explanation
+    const withNewTask: typeof plan = {
+      ...approved,
+      tasks: [
+        ...approved.tasks,
+        {
+          id: "extra-1",
+          title: "Tugas tambahan",
+          milestoneIds: ["M1"],
+          priority: "P1",
+          status: "todo",
+          dueDate: approved.milestones[0].endDate,
+          dependencies: [],
+        },
+      ],
+    };
+    const addRec = reconcileMilestoneApprovals(approved, withNewTask);
+    expect(addRec.plan.milestones[0].manuallyApproved).toBe(false);
+    expect(addRec.resets).toHaveLength(1);
+    expect(addRec.resets[0].reason).toContain("Tugas tambahan");
+    expect(addRec.resets[0].reason).toMatch(/ditambahkan/i);
+
+    // Manual unapprove without task/criteria change produces no reset notice
+    const manualUnapprove: typeof plan = {
+      ...approved,
+      milestones: approved.milestones.map((m) =>
+        m.id === "M1" ? { ...m, manuallyApproved: false } : m,
+      ),
+    };
+    expect(reconcileMilestoneApprovals(approved, manualUnapprove).resets).toEqual([]);
   });
 });
 

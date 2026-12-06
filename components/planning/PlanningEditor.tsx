@@ -2,6 +2,7 @@ import { useState } from "react";
 import { createId } from "@/lib/id";
 import {
   blockedBy,
+  canApproveMilestone,
   formatDate,
   milestoneProgress,
   removeMilestone,
@@ -16,7 +17,7 @@ import {
 import { Button } from "@/components/ui/Button";
 import { PlanningDateField } from "./PlanningDateField";
 import { Sheet } from "@/components/ui/Sheet";
-import { ChevronDown, Pencil, Plus } from "@/components/ui/icons";
+import { Check, ChevronDown, Pencil, Plus } from "@/components/ui/icons";
 import {
   CONTROL,
   PlanningField,
@@ -34,10 +35,14 @@ export function PlanningEditor({
   plan,
   onSave,
   busy,
+  resetReasons = {},
+  onDismissResetReason,
 }: {
   plan: PlanningData;
   onSave: SavePlanning;
   busy: boolean;
+  resetReasons?: Readonly<Record<string, string>>;
+  onDismissResetReason?: (milestoneId: string) => void;
 }) {
   const [editing, setEditing] = useState<Editing>(null);
   const [error, setError] = useState("");
@@ -282,51 +287,116 @@ export function PlanningEditor({
                     ini.
                   </p>
                 )}
-                <details className="planning-disclosure planning-milestone-extra">
-                  <summary>
-                    Detail milestone <ChevronDown width={16} height={16} />
-                  </summary>
-                  <div className="planning-dod-panel">
-                    {m.description && (
-                      <p className="planning-editor-description">
-                        {m.description}
-                      </p>
-                    )}
-                    <h4>Kriteria selesai</h4>
-                    <ul>
-                      {m.definitionOfDone.map((d, i) => (
-                        <li key={i}>{d}</li>
-                      ))}
-                    </ul>
-                    {!m.definitionOfDone.length && (
-                      <p className="t-body-sm text-muted">
-                        Tambahkan kriteria melalui Ubah milestone.
-                      </p>
-                    )}
-                    <label>
-                      <input
-                        type="checkbox"
-                        className="size-5 shrink-0 accent-green"
-                        checked={m.manuallyApproved === true}
-                        disabled={busy}
-                        onChange={(event) =>
-                          void onSave({
-                            ...plan,
-                            milestones: plan.milestones.map((v) =>
-                              v.id === m.id
-                                ? {
-                                    ...v,
-                                    manuallyApproved: event.target.checked,
-                                  }
-                                : v,
-                            ),
-                          })
-                        }
-                      />
-                      Saya sudah memeriksa kriteria selesai
-                    </label>
-                  </div>
-                </details>
+                {m.description && (
+                  <p className="planning-editor-description mb-3">
+                    {m.description}
+                  </p>
+                )}
+                {(() => {
+                  const readiness = canApproveMilestone(plan, m);
+                  const isApproved =
+                    m.manuallyApproved === true && readiness.canApprove;
+                  const resetNote = resetReasons[m.id];
+                  const helpId = `dod-help-${m.id}`;
+                  return (
+                    <section
+                      className={`planning-dod-panel ${isApproved ? "is-ok" : ""}`}
+                      aria-labelledby={`dod-title-${m.id}`}
+                    >
+                      <div className="planning-dod-head">
+                        <h4 id={`dod-title-${m.id}`}>
+                          {isApproved ? (
+                            <span className="planning-dod-ok">
+                              <Check width={16} height={16} />
+                              Kriteria terpenuhi
+                            </span>
+                          ) : (
+                            "Kriteria selesai"
+                          )}
+                        </h4>
+                        <span className="t-meta text-muted">
+                          {readiness.criteriaCount} kriteria
+                        </span>
+                      </div>
+                      {m.definitionOfDone.length > 0 ? (
+                        <ul>
+                          {m.definitionOfDone.map((d, i) => (
+                            <li key={i}>{d}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="t-body-sm text-muted">
+                          Belum ada kriteria. Tambahkan lewat Ubah milestone.
+                        </p>
+                      )}
+                      {resetNote && !isApproved && (
+                        <div className="planning-dod-reset" role="status">
+                          <p>
+                            <strong>Tanda kriteria dibuka lagi.</strong>{" "}
+                            {resetNote}
+                          </p>
+                          {onDismissResetReason && (
+                            <Button
+                              variant="sekunder"
+                              className="mt-2 min-h-9 px-3 py-1 text-xs"
+                              onClick={() => onDismissResetReason(m.id)}
+                            >
+                              Mengerti
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                      {isApproved ? (
+                        <div className="planning-dod-actions">
+                          <p className="planning-dod-help">
+                            Tanda ini terbuka lagi otomatis bila ada tugas baru
+                            atau tugas yang dibuka ulang.
+                          </p>
+                          <Button
+                            variant="sekunder"
+                            disabled={busy}
+                            onClick={() =>
+                              void onSave({
+                                ...plan,
+                                milestones: plan.milestones.map((v) =>
+                                  v.id === m.id
+                                    ? { ...v, manuallyApproved: false }
+                                    : v,
+                                ),
+                              })
+                            }
+                          >
+                            Batalkan tanda
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="planning-dod-actions">
+                          <Button
+                            disabled={busy || !readiness.canApprove}
+                            aria-describedby={helpId}
+                            onClick={() => {
+                              onDismissResetReason?.(m.id);
+                              void onSave({
+                                ...plan,
+                                milestones: plan.milestones.map((v) =>
+                                  v.id === m.id
+                                    ? { ...v, manuallyApproved: true }
+                                    : v,
+                                ),
+                              });
+                            }}
+                          >
+                            <Check width={16} height={16} />
+                            Tandai kriteria terpenuhi
+                          </Button>
+                          <p id={helpId} className="planning-dod-help">
+                            {readiness.reason}
+                          </p>
+                        </div>
+                      )}
+                    </section>
+                  );
+                })()}
               </div>
             </details>
           );

@@ -4,12 +4,14 @@ import type { StorageStatus } from "@/lib/storage";
 import {
   addDays,
   blockedBy,
+  canApproveMilestone,
   formatDate,
   isCalendarDate,
   milestoneProgress,
   milestoneStatus,
   planningStages,
   progress,
+  reconcileMilestoneApprovals,
   todayDate,
   validatePlanning,
   type PlanningData,
@@ -87,6 +89,7 @@ export function PlanningView({
   const saving = useRef(false);
   const [error, setError] = useState("");
   const [modalError, setModalError] = useState("");
+  const [resetReasons, setResetReasons] = useState<Record<string, string>>({});
   const [targetDraft, setTargetDraft] = useState(plan.targetDate);
   const [isEditingTarget, setIsEditingTarget] = useState(false);
   const stats = progress(plan.tasks);
@@ -127,7 +130,8 @@ export function PlanningView({
   ): Promise<boolean> {
     if (saving.current) return false;
     const setErr = inModal ? setModalError : setError;
-    const validation = validatePlanning(next);
+    const reconciled = reconcileMilestoneApprovals(plan, next);
+    const validation = validatePlanning(reconciled.plan);
     if (validation) {
       setErr(validation);
       return false;
@@ -136,7 +140,16 @@ export function PlanningView({
     setBusy(true);
     setErr("");
     try {
-      await onSave(next);
+      await onSave(reconciled.plan);
+      if (reconciled.resets.length > 0) {
+        setResetReasons((prev) => {
+          const updated = { ...prev };
+          for (const item of reconciled.resets) {
+            updated[item.milestoneId] = item.reason;
+          }
+          return updated;
+        });
+      }
       return true;
     } catch {
       setErr(
@@ -397,7 +410,19 @@ export function PlanningView({
           </>
         )}
         {tab === "susun" && (
-          <PlanningEditor plan={plan} onSave={save} busy={busy} />
+          <PlanningEditor
+            plan={plan}
+            onSave={save}
+            busy={busy}
+            resetReasons={resetReasons}
+            onDismissResetReason={(milestoneId) =>
+              setResetReasons((prev) => {
+                const next = { ...prev };
+                delete next[milestoneId];
+                return next;
+              })
+            }
+          />
         )}
         {(tab === "timeline" || tab === "mingguan") && (
           <>
@@ -911,7 +936,7 @@ export function PlanningView({
               />
             </div>
             <div>
-              <h3 className="t-seksi mb-3">Kriteria selesai (DoD)</h3>
+              <h3 className="t-seksi mb-3">Kriteria selesai</h3>
               {selected.definitionOfDone.length ? (
                 <ul className="planning-dod-list">
                   {selected.definitionOfDone.map((d, i) => (
@@ -923,11 +948,20 @@ export function PlanningView({
                   Kriteria selesai belum diisi.
                 </p>
               )}
+              {resetReasons[selected.id] && (
+                <div className="planning-dod-reset mt-3" role="status">
+                  <p>
+                    <strong>Tanda kriteria dibuka lagi.</strong>{" "}
+                    {resetReasons[selected.id]}
+                  </p>
+                </div>
+              )}
             </div>
             <p className="t-body-sm text-muted">
-              {selected.manuallyApproved
-                ? "DoD telah dikonfirmasi."
-                : "DoD belum dikonfirmasi."}{" "}
+              {selected.manuallyApproved &&
+              canApproveMilestone(plan, selected).canApprove
+                ? "Kriteria selesai terpenuhi."
+                : canApproveMilestone(plan, selected).reason}{" "}
               {
                 plan.tasks.filter(
                   (t) =>
@@ -936,7 +970,7 @@ export function PlanningView({
                     blockedBy(plan, t).length > 0,
                 ).length
               }{" "}
-              tugas menunggu dependensi.
+              tugas menunggu tugas lain.
             </p>
           </>
         )}

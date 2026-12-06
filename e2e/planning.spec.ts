@@ -128,4 +128,80 @@ test.describe("Planning localStorage harness", () => {
     await expect(previewDialog).toBeHidden();
     await expect(page.getByText("Target 27 Mar 2027")).toBeVisible();
   });
+
+  test("Kriteria selesai panel is always visible, gated, and auto-resets with inline explanation", async ({
+    page,
+  }) => {
+    await clearLocalAlur(page);
+    await page.getByRole("button", { name: "Buat alur" }).first().click();
+    const createDialog = page.getByRole("dialog");
+    await createDialog.locator("select").nth(0).selectOption("planning");
+    await createDialog.getByLabel("Nama alur").fill("Uji Kriteria");
+    await createDialog
+      .getByLabel("Tanggal target (wajib)", { exact: true })
+      .fill("2027-06-15");
+    await createDialog.getByRole("button", { name: "Buat alur" }).click();
+
+    // Add a milestone with 1 criterion
+    await page.getByRole("button", { name: "Tambah milestone" }).click();
+    const msDialog = page.getByRole("dialog");
+    await msDialog.getByLabel("Nama milestone").fill("Tahap Pertama");
+    await msDialog.locator("details.planning-extra-fields > summary").click();
+    await msDialog
+      .getByLabel("Kriteria selesai (satu per baris)")
+      .fill("Semua dokumen diverifikasi");
+    await msDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(msDialog).toBeHidden();
+
+    // Kriteria selesai panel is immediately visible without opening any "Detail milestone" disclosure
+    await expect(page.getByText("Kriteria selesai", { exact: true })).toBeVisible();
+    await expect(page.getByText("Semua dokumen diverifikasi")).toBeVisible();
+    const approveBtn = page.getByRole("button", {
+      name: "Tandai kriteria terpenuhi",
+    });
+    await expect(approveBtn).toBeDisabled();
+
+    // Add 1 task -> still disabled with helper text saying 1 task left
+    await page
+      .getByRole("button", { name: "Tambah tugas: Tahap Pertama" })
+      .click();
+    const taskDialog = page.getByRole("dialog");
+    await taskDialog.getByLabel("Judul tugas").fill("Verifikasi berkas");
+    await taskDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(taskDialog).toBeHidden();
+
+    await expect(approveBtn).toBeDisabled();
+    await expect(page.getByText(/Selesaikan 1 tugas lagi/i)).toBeVisible();
+
+    // Complete task -> button becomes enabled
+    await page.getByLabel("Selesaikan Verifikasi berkas").check();
+    await expect(approveBtn).toBeEnabled();
+
+    // Approve criteria
+    await approveBtn.click();
+    await expect(page.getByText("Kriteria terpenuhi")).toBeVisible();
+
+    // Reopen task -> auto-resets approval with inline explanation
+    await page.getByLabel("Selesaikan Verifikasi berkas").uncheck();
+    await expect(page.getByText(/Tanda kriteria dibuka lagi/i)).toBeVisible();
+    await expect(page.getByText(/Verifikasi berkas.*dibuka ulang/i)).toBeVisible();
+    await expect(approveBtn).toBeDisabled();
+
+    // Re-complete and approve, then add an unfinished task -> auto-resets with inline explanation
+    await page.getByLabel("Selesaikan Verifikasi berkas").check();
+    await approveBtn.click();
+    await expect(page.getByText("Kriteria terpenuhi")).toBeVisible();
+
+    await page
+      .getByRole("button", { name: "Tambah tugas: Tahap Pertama" })
+      .click();
+    const taskDialog2 = page.getByRole("dialog");
+    await taskDialog2.getByLabel("Judul tugas").fill("Cek ulang stempel");
+    await taskDialog2.getByRole("button", { name: "Simpan" }).click();
+    await expect(taskDialog2).toBeHidden();
+
+    await expect(page.getByText(/Tanda kriteria dibuka lagi/i)).toBeVisible();
+    await expect(page.getByText(/Cek ulang stempel.*ditambahkan/i)).toBeVisible();
+    await expect(approveBtn).toBeDisabled();
+  });
 });
