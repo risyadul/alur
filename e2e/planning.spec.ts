@@ -3,11 +3,17 @@ import { expect, test, type Page } from "@playwright/test";
 const FIXED_NOW = new Date("2026-12-06T07:00:00+07:00");
 
 export async function clearLocalAlur(page: Page) {
-  await page.goto("/", { waitUntil: "networkidle" });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(
+    page.getByRole("button", { name: "Buat alur" }).first(),
+  ).toBeVisible();
   await page.evaluate(() => {
     window.localStorage.clear();
   });
-  await page.reload({ waitUntil: "networkidle" });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(
+    page.getByRole("button", { name: "Buat alur" }).first(),
+  ).toBeVisible();
 }
 
 test.describe("Planning localStorage harness", () => {
@@ -2808,7 +2814,7 @@ test.describe("Planning localStorage harness", () => {
       window.localStorage.setItem("alurflow:data", JSON.stringify(seeded));
     });
 
-    await page.goto("/f/views-polish-e2e", { waitUntil: "networkidle" });
+    await page.goto("/f/views-polish-e2e", { waitUntil: "domcontentloaded" });
     await expect(
       page.getByRole("heading", { name: "Minggu ini" }),
     ).toBeVisible();
@@ -2978,7 +2984,7 @@ test.describe("Planning localStorage harness", () => {
       window.localStorage.setItem("alurflow:data", JSON.stringify(seeded));
     });
 
-    await page.goto("/f/weekly-polish-e2e", { waitUntil: "networkidle" });
+    await page.goto("/f/weekly-polish-e2e", { waitUntil: "domcontentloaded" });
     await page.getByRole("tab", { name: "Mingguan" }).click();
 
     // 1. Terlambat (2) panel is open by default and collapsible
@@ -3033,6 +3039,25 @@ test.describe("Planning localStorage harness", () => {
       "Terlambat (1)",
     );
 
+    // M1: filtered-out weeks clearly report hidden task count, distinct from truly empty weeks
+    const week1Filtered = page.locator('[data-week-number="1"]');
+    await expect(week1Filtered).toHaveAttribute(
+      "data-week-filtered-out",
+      "true",
+    );
+    await expect(week1Filtered).toHaveAttribute("data-week-hidden-count", "1");
+    await expect(week1Filtered).toContainText(
+      "tidak ada tugas yang cocok (1 tersembunyi oleh filter)",
+    );
+    const week3TrulyEmpty = page.locator('[data-week-number="3"]');
+    await expect(week3TrulyEmpty).toHaveAttribute("data-week-empty", "true");
+    await expect(week3TrulyEmpty).not.toHaveAttribute(
+      "data-week-filtered-out",
+      "true",
+    );
+    await expect(week3TrulyEmpty).toContainText("tidak ada tugas");
+    await expect(week3TrulyEmpty).not.toContainText("tersembunyi oleh filter");
+
     // Combine with status=done -> 0 matches shows explicit empty filter state with reset
     await filterBar.getByLabel("Status").selectOption("done");
     await expect(filterBar.locator("[data-filter-count]")).toHaveText(
@@ -3062,6 +3087,29 @@ test.describe("Planning localStorage harness", () => {
     await expect(activeFilters).toHaveCount(0);
     await expect(filterBar.locator("[data-filter-count]")).toHaveText(
       "Semua 4 tugas",
+    );
+
+    // L1: deleting the filtered milestone drops its stale filter chip (no raw ID) instead of hiding remaining tasks
+    await filterBar.getByLabel("Milestone").selectOption("M2");
+    await expect(
+      filterBar.locator('[data-active-filter="milestoneId"]'),
+    ).toContainText("02 Persiapan acara");
+    await page.getByRole("tab", { name: "Susun" }).click();
+    await page
+      .locator('details[data-milestone-id="M2"] > summary')
+      .click();
+    await page
+      .getByRole("button", { name: "Ubah milestone: Persiapan acara" })
+      .click();
+    const msEditDialog = page.getByRole("dialog", { name: "Ubah milestone" });
+    await expect(msEditDialog).toBeVisible();
+    await msEditDialog.getByRole("button", { name: "Hapus" }).click();
+    await msEditDialog.getByRole("button", { name: "Hapus milestone" }).click();
+    await expect(msEditDialog).toBeHidden();
+    await page.getByRole("tab", { name: "Mingguan" }).click();
+    await expect(page.locator("[data-active-filters]")).toHaveCount(0);
+    await expect(page.locator("[data-filter-count]")).toHaveText(
+      "Semua 2 tugas",
     );
   });
 
@@ -3103,6 +3151,13 @@ test.describe("Planning localStorage harness", () => {
                   startDate: "2027-02-01",
                   endDate: "2027-05-22",
                   definitionOfDone: ["Selesai"],
+                },
+                {
+                  id: "M3",
+                  name: "Bulan madu",
+                  startDate: "2027-05-01",
+                  endDate: "2027-05-22",
+                  definitionOfDone: ["Tiket dipesan"],
                 },
               ],
               tasks: [
@@ -3147,7 +3202,7 @@ test.describe("Planning localStorage harness", () => {
       window.localStorage.setItem("alurflow:data", JSON.stringify(seeded));
     });
 
-    await page.goto("/f/timeline-polish-e2e", { waitUntil: "networkidle" });
+    await page.goto("/f/timeline-polish-e2e", { waitUntil: "domcontentloaded" });
     await page.getByRole("tab", { name: "Timeline" }).click();
 
     // 1. Today and target reference lines + labels are rendered
@@ -3245,6 +3300,70 @@ test.describe("Planning localStorage harness", () => {
       expect(clipCheck.every((c) => !c.clipped)).toBe(true);
     }
 
+    // M2: Timeline keeps milestones with 0 tasks AND filtered-out milestones visible under filters
+    const tlFilterBar = page.locator("[data-filter-bar]");
+    // Selecting empty milestone M3 keeps its bar visible (not hidden)
+    await tlFilterBar.getByLabel("Milestone").selectOption("M3");
+    await expect(
+      page.locator('[data-timeline-milestone-id="M3"]'),
+    ).toBeVisible();
+    await expect(
+      page.locator('[data-timeline-milestone-id="M3"] .planning-timeline-bar'),
+    ).toBeVisible();
+    await tlFilterBar
+      .getByRole("button", { name: "Kosongkan filter" })
+      .click();
+
+    // Filtering to status=done keeps ALL 3 milestones visible; M2 shows filtered-out note
+    await tlFilterBar.getByLabel("Status").selectOption("done");
+    await expect(
+      page.locator('[data-timeline-milestone-id="M1"]'),
+    ).toBeVisible();
+    await expect(
+      page.locator('[data-timeline-milestone-id="M2"]'),
+    ).toBeVisible();
+    await expect(
+      page.locator('[data-timeline-milestone-id="M2"]'),
+    ).toHaveAttribute("data-timeline-milestone-filtered", "true");
+    await expect(
+      page.locator(
+        '[data-timeline-milestone-id="M2"] [data-timeline-milestone-hidden-note]',
+      ),
+    ).toContainText("1 tugas tersembunyi oleh filter");
+    await expect(
+      page.locator('[data-timeline-milestone-id="M3"]'),
+    ).toBeVisible();
+    await tlFilterBar
+      .getByRole("button", { name: "Kosongkan filter" })
+      .click();
+
+    // L2: changing filters does NOT reset Timeline horizontal scroll position
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page
+      .locator("[data-timeline-scale]")
+      .getByRole("button", { name: "Mingguan" })
+      .click();
+    const scroller = page.locator("[data-timeline-scroller]");
+    await expect
+      .poll(async () => scroller.evaluate((el) => el.scrollLeft))
+      .toBeGreaterThan(0);
+    await scroller.evaluate((el) => {
+      el.scrollLeft = 620;
+    });
+    const beforeFilterScroll = await scroller.evaluate((el) => el.scrollLeft);
+    expect(beforeFilterScroll).toBe(620);
+    await tlFilterBar.getByLabel("Prioritas").selectOption("P0");
+    await page.waitForTimeout(150);
+    const afterFilterScroll = await scroller.evaluate((el) => el.scrollLeft);
+    expect(afterFilterScroll).toBe(beforeFilterScroll);
+    await tlFilterBar
+      .getByRole("button", { name: "Kosongkan filter" })
+      .click();
+    await page
+      .locator("[data-timeline-scale]")
+      .getByRole("button", { name: "Bulanan" })
+      .click();
+
     // 5. Mobile 390px: sticky label column, visible swipe cue, auto-scroll to today (with reduced-motion respected), zero page overflow
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -3310,7 +3429,7 @@ test.describe("Planning localStorage harness", () => {
       [390, 844],
     ] as const) {
       await page.setViewportSize({ width, height });
-      await page.goto("/f/empty-views-e2e", { waitUntil: "networkidle" });
+      await page.goto("/f/empty-views-e2e", { waitUntil: "domcontentloaded" });
 
       // Blank plan opens on Susun with primary "Tambah milestone pertama" action
       await expect(page.getByRole("tab", { name: "Susun" })).toHaveAttribute(
@@ -3336,9 +3455,13 @@ test.describe("Planning localStorage harness", () => {
       await expect(
         page.getByRole("button", { name: "Lihat timeline" }),
       ).toHaveCount(0);
+      // L3: Ringkasan empty CTA routes through setTab (cleans up open Lainnya menu + resets initialAddMilestone on close)
+      await page.getByRole("button", { name: "Lainnya" }).click();
+      await expect(page.getByRole("menu", { name: "Lainnya" })).toBeVisible();
       await page
         .getByRole("button", { name: "Tambah milestone pertama" })
         .click();
+      await expect(page.getByRole("menu", { name: "Lainnya" })).toBeHidden();
       const msDialog = page.getByRole("dialog", { name: "Tambah milestone" });
       await expect(msDialog).toBeVisible();
       await msDialog.getByRole("button", { name: "Batal" }).click();
