@@ -20,9 +20,10 @@ import {
   parseMilestoneLink,
   planningCounts,
   planningStages,
-  reconcileMilestoneApprovals,
+  preparePlanningSave,
   resolveRetryPlan,
   resolveSavePillState,
+  SAVE_CONNECTION_ERROR_MESSAGE,
   saveFooterStatus,
   subscribeTodayDate,
   targetCountdown,
@@ -33,6 +34,7 @@ import {
   type PlanningData,
   type PlanningTab,
   type PlanningTask,
+  type SavePlanningResult,
   type TaskStatus,
 } from "@/lib/planning";
 import {
@@ -422,46 +424,53 @@ export function PlanningView({
     next: PlanningData,
     {
       inModal = false,
+      inSheet = false,
       retry,
-    }: { inModal?: boolean; retry?: PendingSaveRetry } = {},
-  ): Promise<boolean> {
-    if (saving.current) return false;
+    }: {
+      inModal?: boolean;
+      inSheet?: boolean;
+      retry?: PendingSaveRetry;
+    } = {},
+  ): Promise<SavePlanningResult> {
     const setErr = inModal ? setModalError : setError;
-    const reconciled = reconcileMilestoneApprovals(plan, next);
-    const validation = validatePlanning(reconciled.plan);
-    if (validation) {
-      setErr(validation);
-      return false;
+    const prepared = preparePlanningSave(plan, next, saving.current);
+    if (!prepared.ok) {
+      if (prepared.reason === "validation" && !inSheet) {
+        setErr(prepared.message);
+      }
+      return prepared;
     }
     saving.current = true;
     setBusy(true);
-    setErr("");
+    if (!inSheet) setErr("");
     try {
-      await onSave(reconciled.plan);
+      await onSave(prepared.plan);
       setPendingRetry(null);
-      if (reconciled.resets.length > 0) {
+      if (prepared.resets.length > 0) {
         setResetReasons((prev) => {
           const updated = { ...prev };
-          for (const item of reconciled.resets) {
+          for (const item of prepared.resets) {
             updated[item.milestoneId] = item.reason;
           }
           return updated;
         });
       }
-      return true;
+      return { ok: true };
     } catch {
       setPendingRetry(
         retry ?? {
           kind: "snapshot",
           source: inModal ? "target-modal" : "inline",
           basePlan: plan,
-          nextPlan: reconciled.plan,
+          nextPlan: prepared.plan,
         },
       );
-      setErr(
-        "Perubahan belum tersimpan. Periksa koneksi dan coba simpan lagi.",
-      );
-      return false;
+      if (!inSheet) setErr(SAVE_CONNECTION_ERROR_MESSAGE);
+      return {
+        ok: false,
+        reason: "error",
+        message: SAVE_CONNECTION_ERROR_MESSAGE,
+      };
     } finally {
       saving.current = false;
       setBusy(false);
@@ -478,11 +487,11 @@ export function PlanningView({
       );
       return;
     }
-    const ok = await save(resolved, {
+    const result = await save(resolved, {
       inModal: retry.source !== "inline",
       retry,
     });
-    if (ok) {
+    if (result.ok) {
       if (retry.source === "target-modal") {
         setTargetDraft(resolved.targetDate);
         setIsEditingTarget(false);
@@ -503,12 +512,11 @@ export function PlanningView({
           : undefined,
       );
     const next = apply(plan);
-    if (
-      await save(next, {
-        inModal: true,
-        retry: { kind: "transform", source: "target-modal", apply },
-      })
-    ) {
+    const result = await save(next, {
+      inModal: true,
+      retry: { kind: "transform", source: "target-modal", apply },
+    });
+    if (result.ok) {
       setTargetDraft(next.targetDate);
       setIsEditingTarget(false);
     }
@@ -1279,16 +1287,15 @@ export function PlanningView({
                     if (!targetDate) return;
                     const apply = (current: PlanningData) =>
                       proposeWeddingSchedule(current, targetDate);
-                    if (
-                      await save(proposal, {
-                        inModal: true,
-                        retry: {
-                          kind: "transform",
-                          source: "scenario-modal",
-                          apply,
-                        },
-                      })
-                    ) {
+                    const result = await save(proposal, {
+                      inModal: true,
+                      retry: {
+                        kind: "transform",
+                        source: "scenario-modal",
+                        apply,
+                      },
+                    });
+                    if (result.ok) {
                       setTargetDraft(proposal.targetDate);
                       setPreviewTargetDate(null);
                     }
@@ -1530,9 +1537,10 @@ export function PlanningView({
       </Sheet>
       <PlanningTaskSheet
         plan={plan}
+        today={today}
         session={editingTask}
         busy={busy}
-        onSave={save}
+        onSave={(next) => save(next, { inSheet: true })}
         onClose={closeTaskEditor}
       />
       <Sheet

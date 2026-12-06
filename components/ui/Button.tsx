@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ComponentPropsWithRef, ReactNode } from "react";
 
 export type ButtonVariant =
   | "primer"
@@ -10,7 +10,7 @@ export type ButtonVariant =
 type Props = {
   variant?: ButtonVariant;
   children: ReactNode;
-} & ButtonHTMLAttributes<HTMLButtonElement>;
+} & ComponentPropsWithRef<"button">;
 
 const VARIANTS: Record<ButtonVariant, string> = {
   primer: "bg-green text-surface hover:bg-green-deep",
