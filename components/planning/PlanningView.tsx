@@ -12,10 +12,15 @@ import {
   addDays,
   applyTargetDateChange,
   blockedBy,
+  buildActiveFilterChips,
   canApproveMilestone,
   defaultPlanningTab,
+  EMPTY_TASK_FILTERS,
+  extractAssigneeNames,
+  filterPlanningTasks,
   formatDate,
   formatShortDate,
+  hasActiveTaskFilters,
   isCalendarDate,
   parseMilestoneLink,
   planningCounts,
@@ -27,13 +32,19 @@ import {
   saveFooterStatus,
   subscribeTodayDate,
   targetCountdown,
+  TASK_FILTER_STATUS_LABELS,
+  TASK_PRIORITY_LABELS,
   todayDate,
   toggleTaskCompletion,
+  UNASSIGNED_FILTER,
   type PendingSaveRetry,
   type PlanningData,
   type PlanningTab,
   type PlanningTask,
+  type PlanningTaskFilters,
+  type Priority,
   type SavePlanningResult,
+  type StatusFilterValue,
   type TaskStatus,
 } from "@/lib/planning";
 import {
@@ -55,7 +66,7 @@ import {
   ArrowLeft,
   Calendar,
   Check,
-  ChevronDown,
+  Close,
   Download,
   MoreHorizontal,
   Pencil,
@@ -340,9 +351,8 @@ export function PlanningView({
       );
     }
   }
-  const [milestoneFilter, setMilestoneFilter] = useState("");
-  const [priorityFilter, setPriorityFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
+  const [filters, setFilters] =
+    useState<PlanningTaskFilters>(EMPTY_TASK_FILTERS);
   const [previewTargetDate, setPreviewTargetDate] = useState<string | null>(
     null,
   );
@@ -374,12 +384,19 @@ export function PlanningView({
     storageStatus,
   });
   const footerSave = saveFooterStatus({ pillState: savePillState, isRealtime });
-  const tasks = plan.tasks.filter(
-    (t) =>
-      (!milestoneFilter || t.milestoneIds.includes(milestoneFilter)) &&
-      (!priorityFilter || t.priority === priorityFilter) &&
-      (!statusFilter || t.status === statusFilter),
+  const assignees = useMemo(() => extractAssigneeNames(plan), [plan]);
+  const tasks = useMemo(
+    () => filterPlanningTasks(plan, filters),
+    [plan, filters],
   );
+  const activeFilterChips = useMemo(
+    () => buildActiveFilterChips(plan, filters),
+    [plan, filters],
+  );
+  const hasFilters = hasActiveTaskFilters(filters);
+  const clearFilters = () => setFilters(EMPTY_TASK_FILTERS);
+  const clearSingleFilter = (key: keyof PlanningTaskFilters) =>
+    setFilters((prev) => ({ ...prev, [key]: "" }));
   const stages = useMemo(() => planningStages(plan, today), [plan, today]);
   const selectedIndex = plan.milestones.findIndex((m) => m.id === selectedId);
   const selected =
@@ -597,7 +614,9 @@ export function PlanningView({
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 0);
   }
-  const hasFilters = !!(milestoneFilter || priorityFilter || statusFilter);
+  const showFilterBar =
+    (tab === "mingguan" && plan.tasks.length > 0) ||
+    (tab === "timeline" && plan.milestones.length > 0);
   return (
     <div
       className={`planning-shell ${tab === "peta" ? "planning-shell-map" : ""}`}
@@ -1016,80 +1035,156 @@ export function PlanningView({
         )}
         {(tab === "timeline" || tab === "mingguan") && (
           <>
-            <details
-              className="planning-filters"
-              open={hasFilters || undefined}
-            >
-              <summary>
-                Filter tugas
-                <span>
-                  {hasFilters
-                    ? `${tasks.length} dari ${plan.tasks.length} tugas`
-                    : "Semua tugas"}
-                  <ChevronDown width={16} height={16} />
-                </span>
-              </summary>
-              <div className="planning-filter-fields">
-                <PlanningField label="Milestone">
-                  <PlanningSelect
-                    value={milestoneFilter}
-                    onChange={(e) => setMilestoneFilter(e.target.value)}
+            {showFilterBar && (
+              <section
+                className="planning-filter-bar"
+                aria-label="Filter tugas"
+                data-filter-bar
+              >
+                <div className="planning-filter-bar-head">
+                  <span className="planning-filter-bar-title">
+                    Filter tugas
+                  </span>
+                  <span
+                    className="planning-filter-bar-count"
+                    role="status"
+                    aria-live="polite"
+                    data-filter-count
                   >
-                    <option value="">Semua milestone</option>
-                    {plan.milestones.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
+                    {hasFilters
+                      ? `Menampilkan ${tasks.length} dari ${plan.tasks.length} tugas`
+                      : `Semua ${plan.tasks.length} tugas`}
+                  </span>
+                </div>
+                <div className="planning-filter-fields">
+                  <PlanningField label="Milestone">
+                    <PlanningSelect
+                      value={filters.milestoneId}
+                      onChange={(e) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          milestoneId: e.target.value,
+                        }))
+                      }
+                    >
+                      <option value="">Semua milestone</option>
+                      {plan.milestones.map((m, idx) => (
+                        <option key={m.id} value={m.id}>
+                          {String(idx + 1).padStart(2, "0")} {m.name}
+                        </option>
+                      ))}
+                    </PlanningSelect>
+                  </PlanningField>
+                  <PlanningField label="Penanggung jawab">
+                    <PlanningSelect
+                      value={filters.assignee}
+                      onChange={(e) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          assignee: e.target.value,
+                        }))
+                      }
+                    >
+                      <option value="">Semua orang</option>
+                      {assignees.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                      {filters.assignee &&
+                        filters.assignee !== UNASSIGNED_FILTER &&
+                        !assignees.includes(filters.assignee) && (
+                          <option value={filters.assignee}>
+                            {filters.assignee}
+                          </option>
+                        )}
+                      <option value={UNASSIGNED_FILTER}>
+                        Tanpa penanggung jawab
                       </option>
+                    </PlanningSelect>
+                  </PlanningField>
+                  <PlanningField label="Status">
+                    <PlanningSelect
+                      value={filters.status}
+                      onChange={(e) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          status: e.target.value as StatusFilterValue,
+                        }))
+                      }
+                    >
+                      <option value="">Semua status</option>
+                      {(
+                        ["open", "todo", "in_progress", "done"] as const
+                      ).map((key) => (
+                        <option key={key} value={key}>
+                          {TASK_FILTER_STATUS_LABELS[key]}
+                        </option>
+                      ))}
+                    </PlanningSelect>
+                  </PlanningField>
+                  <PlanningField label="Prioritas">
+                    <PlanningSelect
+                      value={filters.priority}
+                      onChange={(e) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          priority: e.target.value as "" | Priority,
+                        }))
+                      }
+                    >
+                      <option value="">Semua prioritas</option>
+                      {(["P0", "P1"] as const).map((key) => (
+                        <option key={key} value={key}>
+                          {TASK_PRIORITY_LABELS[key]}
+                        </option>
+                      ))}
+                    </PlanningSelect>
+                  </PlanningField>
+                </div>
+                {activeFilterChips.length > 0 && (
+                  <div
+                    className="planning-active-filters"
+                    role="group"
+                    aria-label="Filter aktif"
+                    data-active-filters
+                  >
+                    {activeFilterChips.map((chip) => (
+                      <span
+                        key={chip.key}
+                        className="planning-active-chip"
+                        data-active-filter={chip.key}
+                      >
+                        <span className="planning-active-chip-text">
+                          <strong>{chip.label}:</strong> {chip.valueLabel}
+                        </span>
+                        <button
+                          type="button"
+                          className="planning-active-chip-remove"
+                          aria-label={`Hapus filter ${chip.label}: ${chip.valueLabel}`}
+                          onClick={() => clearSingleFilter(chip.key)}
+                        >
+                          <Close width={14} height={14} />
+                        </button>
+                      </span>
                     ))}
-                  </PlanningSelect>
-                </PlanningField>
-                <PlanningField label="Prioritas">
-                  <PlanningSelect
-                    value={priorityFilter}
-                    onChange={(e) => setPriorityFilter(e.target.value)}
-                  >
-                    <option value="">Semua prioritas</option>
-                    <option value="P0">Utama</option>
-                    <option value="P1">Normal</option>
-                  </PlanningSelect>
-                </PlanningField>
-                <PlanningField label="Status">
-                  <PlanningSelect
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value)}
-                  >
-                    <option value="">Semua status</option>
-                    <option value="todo">Belum dimulai</option>
-                    <option value="in_progress">Berjalan</option>
-                    <option value="done">Selesai</option>
-                  </PlanningSelect>
-                </PlanningField>
-                {hasFilters && (
-                  <button
-                    className="planning-text-action"
-                    onClick={() => {
-                      setMilestoneFilter("");
-                      setPriorityFilter("");
-                      setStatusFilter("");
-                    }}
-                  >
-                    Hapus filter
-                  </button>
+                    <button
+                      type="button"
+                      className="planning-filter-reset"
+                      onClick={clearFilters}
+                    >
+                      Kosongkan filter
+                    </button>
+                  </div>
                 )}
-              </div>
-            </details>
-            {hasFilters && !tasks.length && (
-              <p className="planning-filter-empty" role="status">
-                Tidak ada tugas yang cocok. Ubah atau hapus filter untuk melihat
-                tugas lain.
-              </p>
+              </section>
             )}
             {tab === "timeline" ? (
               <PlanningTimeline
                 plan={plan}
                 tasks={tasks}
                 today={today}
-                milestoneId={milestoneFilter}
+                milestoneId={filters.milestoneId}
                 onSelectMilestone={setSelectedId}
               />
             ) : (
@@ -1100,6 +1195,8 @@ export function PlanningView({
                 busy={busy}
                 onToggleTask={handleToggleTask}
                 onEditTask={openTaskEditor}
+                onGoToSusun={() => setTab("susun")}
+                onClearFilters={clearFilters}
                 hasFilters={hasFilters}
               />
             )}

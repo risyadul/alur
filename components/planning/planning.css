@@ -38,7 +38,9 @@
     .planning-dep-chip-remove,
     .planning-crit-remove,
     .planning-inline-link,
-    .planning-attn-item
+    .planning-attn-item,
+    .planning-active-chip-remove,
+    .planning-filter-reset
   ):active:not(:disabled) {
   opacity: 1;
 }
@@ -1474,45 +1476,104 @@
   font-size: 14px;
   line-height: 1.5;
 }
-.planning-filters {
-  border-bottom: 1px solid var(--planning-rule);
-  margin-bottom: 24px;
+.planning-filter-bar {
+  margin-bottom: 20px;
+  padding: 14px 16px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  box-shadow: var(--shadow-node);
 }
-.planning-filters > summary {
+.planning-filter-bar-head {
   display: flex;
-  min-height: 48px;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 16px;
-  list-style: none;
-  font-size: 14px;
-  font-weight: 500;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
 }
-.planning-filters > summary > span {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+.planning-filter-bar-title {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.planning-filter-bar-count {
   font-size: 12px;
-  font-weight: 400;
-  color: var(--planning-secondary);
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
 }
 .planning-filter-fields {
   display: grid;
-  gap: 16px;
-  padding: 12px 0 20px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px 12px;
 }
-.planning-text-action {
+.planning-active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-line-2);
+}
+.planning-active-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   min-height: 44px;
-  text-align: left;
+  max-width: 100%;
+  padding: 0 0 0 12px;
+  border-radius: 8px;
+  background: var(--color-green-soft);
+  border: 1px solid var(--color-branch);
+  color: var(--color-green-deep);
   font-size: 13px;
-  color: var(--color-green);
-  text-decoration: underline;
-  text-underline-offset: 4px;
+  line-height: 18px;
 }
-.planning-filter-empty {
-  font-size: 14px;
-  padding: 20px 0;
-  color: var(--planning-secondary);
+.planning-active-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.planning-active-chip-text strong {
+  font-weight: 600;
+}
+.planning-active-chip-remove {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 0 7px 7px 0;
+  background: transparent;
+  color: var(--color-green-deep);
+  transition: background-color 120ms;
+}
+.planning-active-chip-remove:hover {
+  background: var(--color-branch);
+}
+.planning-filter-reset {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--planning-control);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color 120ms,
+    border-color 120ms;
+}
+.planning-filter-reset:hover {
+  background: var(--planning-hover);
+  border-color: var(--color-ink);
 }
 .planning-scenario-comparison {
   display: grid;
@@ -1772,65 +1833,106 @@
   color: var(--planning-secondary);
   font-size: 13px;
 }
-.planning-week-list {
-  border: 1px solid var(--color-line);
-  border-radius: 10px;
-  background: var(--color-surface);
-  box-shadow: var(--shadow-node);
-  overflow: hidden;
-}
-.planning-week {
-  border-bottom: 1px solid var(--planning-rule);
-}
-.planning-week:last-child {
-  border-bottom: 0;
-}
-.planning-week > summary {
-  display: flex;
-  align-items: center;
-  min-height: 82px;
+.planning-month-groups {
+  display: grid;
   gap: 12px;
-  padding: 16px;
-  list-style: none;
 }
-.planning-week > summary:hover {
-  background: var(--color-paper);
-}
-.planning-week[open] > summary {
-  background: var(--color-paper);
-}
-.planning-week-number {
-  width: 34px;
-  font-family: var(--font-serif);
-  font-size: 20px;
-  text-align: center;
-  color: var(--planning-secondary);
-}
-.planning-week-date {
-  flex: 1;
+.planning-month-group {
   min-width: 0;
 }
-.planning-week-date > span {
-  font-size: 12px;
-  color: var(--planning-secondary);
+.planning-month-label {
+  margin: 0;
+  position: sticky;
+  top: 49px;
+  z-index: 4;
+  background: var(--color-paper);
+  padding: 10px 0 6px;
+  font-family: var(--font-serif);
+  font-weight: 600;
+  font-size: 16px;
+  line-height: 21px;
+  color: var(--color-ink);
+  border-bottom: 1px solid var(--color-line);
 }
-.planning-week-date h3 {
+.planning-week-row {
+  border-bottom: 1px solid var(--color-line-2);
+  scroll-margin-top: 104px;
+  padding-bottom: 12px;
+}
+.planning-week-row:last-child {
+  border-bottom: 0;
+}
+.planning-week-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 12px 0 8px;
+  flex-wrap: wrap;
+}
+.planning-week-head h4 {
+  margin: 0;
   font-size: 14px;
-  font-weight: 500;
-  line-height: 1.5;
-  margin-top: 2px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--color-ink);
+  outline: none;
 }
-.planning-week-count {
-  color: var(--planning-secondary);
+.planning-week-head h4:focus-visible {
+  outline: 2px solid var(--color-green);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.planning-week-head h4 small {
+  font-weight: 400;
+  color: var(--color-muted);
+  font-size: 13px;
+  margin-left: 6px;
+}
+.planning-week-cnt {
   font-size: 12px;
+  line-height: 16px;
+  color: var(--color-muted);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-.planning-week[open] > summary > svg {
-  transform: rotate(180deg);
+.planning-now-tag {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  color: #ffffff;
+  background: var(--color-green);
+  padding: 1px 6px;
+  border-radius: 4px;
+  vertical-align: 1px;
 }
-.planning-week-body {
-  padding: 0;
-  border-top: 1px solid var(--color-line-2);
+.planning-week-row.is-now {
+  background: var(--color-surface);
+  border: 1px solid var(--color-branch);
+  border-radius: 10px;
+  padding: 0 12px 12px;
+  margin: 8px 0;
+}
+.planning-week-row.is-now .planning-week-tasks-card {
+  box-shadow: none;
+  border-color: var(--color-line-2);
+}
+.planning-week-row.is-empty {
+  padding-bottom: 0;
+}
+.planning-week-row.is-empty .planning-week-head {
+  padding: 8px 0;
+}
+.planning-week-row.is-empty.is-now .planning-week-head {
+  padding: 10px 0;
+}
+.planning-week-row.is-empty h4 {
+  font-weight: 500;
+  color: var(--color-muted);
+  font-size: 13px;
+  line-height: 18px;
 }
 .planning-overdue {
   border: 1px solid var(--color-amber-border);
@@ -1838,26 +1940,46 @@
   border-radius: 10px;
   overflow: hidden;
   box-shadow: var(--shadow-node);
-  margin-bottom: 24px;
+  margin-bottom: 20px;
 }
 .planning-overdue-head {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
   padding: 12px 16px;
   background: var(--color-amber-soft);
   box-shadow: inset 2px 0 0 var(--color-amber-rule);
+}
+.planning-overdue[open] > .planning-overdue-head {
   border-bottom: 1px solid var(--color-amber-line);
+}
+.planning-overdue-title-wrap {
+  min-width: 0;
 }
 .planning-overdue h3 {
   font-family: var(--font-serif);
   font-size: 18px;
+  line-height: 24px;
   font-weight: 600;
   color: var(--color-amber-ink);
   margin: 0;
 }
-.planning-overdue-head > p {
+.planning-overdue-title-wrap > p {
   font-size: 12px;
   line-height: 1.5;
   color: var(--color-amber-ink);
-  margin-top: 3px;
+  margin: 2px 0 0;
+}
+.planning-overdue-chevron {
+  flex-shrink: 0;
+  color: var(--color-amber-ink);
+  transition: transform 150ms var(--ease-out-expo);
+}
+.planning-overdue:not([open]) .planning-overdue-chevron {
+  transform: rotate(-90deg);
 }
 .planning-timeline-scroll {
   max-width: 100%;
@@ -2384,13 +2506,6 @@ summary::-webkit-details-marker {
   .planning-timeline-meta {
     font-size: 12px;
   }
-  .planning-week > summary {
-    padding: 16px 24px;
-    gap: 20px;
-  }
-  .planning-week-body {
-    padding: 0;
-  }
 }
 @media (min-width: 760px) {
   .planning-form-cols {
@@ -2555,9 +2670,6 @@ summary::-webkit-details-marker {
   }
   .planning-actions {
     gap: 4px;
-  }
-  .planning-week-number {
-    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
