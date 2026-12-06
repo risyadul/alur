@@ -979,4 +979,190 @@ test.describe("Planning localStorage harness", () => {
     const mountScrollY = await page.evaluate(() => window.scrollY);
     expect(mountScrollY).toBe(0);
   });
+
+  test("Lainnya menu actions (Ekspor JSON, Hapus alur, mobile Ubah alur) work on click and close on Tab out", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await clearLocalAlur(page);
+
+    await page.getByRole("button", { name: "Buat alur" }).first().click();
+    const wedDialog = page.getByRole("dialog");
+    await wedDialog.locator("select").nth(0).selectOption("planning");
+    await wedDialog.locator("select").nth(1).selectOption("wedding");
+    await wedDialog.getByRole("button", { name: "22 Mei 2027" }).click();
+    await wedDialog.getByRole("button", { name: /Buat/ }).click();
+    await expect(
+      page.getByRole("heading", { name: "Menuju Pernikahan" }),
+    ).toBeVisible();
+
+    // Stub anchor.click so Ekspor JSON downloads are observable without file picker prompts
+    await page.evaluate(() => {
+      const w = window as unknown as { __exportDownloads?: string[] };
+      w.__exportDownloads = [];
+      const origClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        if (this.download) {
+          w.__exportDownloads!.push(this.download);
+          return;
+        }
+        return origClick.call(this);
+      };
+    });
+
+    // Desktop 1440px: click Ekspor JSON via real pointer click
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    const menu = page.getByRole("menu", { name: "Lainnya" });
+    await expect(menu).toBeVisible();
+    await menu.getByRole("menuitem", { name: "Ekspor JSON" }).click();
+    await expect(menu).toBeHidden();
+    const desktopExports = await page.evaluate(
+      () => (window as unknown as { __exportDownloads?: string[] }).__exportDownloads ?? [],
+    );
+    expect(desktopExports).toHaveLength(1);
+
+    // Desktop 1440px: click Hapus alur opens confirmation dialog
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    await expect(menu).toBeVisible();
+    await menu.getByRole("menuitem", { name: "Hapus alur" }).click();
+    const deleteDialog = page.getByRole("dialog");
+    await expect(
+      deleteDialog.getByRole("heading", { name: "Hapus alur ini?" }),
+    ).toBeVisible();
+    await deleteDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(deleteDialog).toBeHidden();
+
+    // Tab out closes Lainnya cleanly
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(menu).toBeHidden();
+
+    // Mobile 390px: Ubah alur, Ekspor JSON, and Hapus alur all act when clicked
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    await expect(menu).toBeVisible();
+    await menu.getByRole("menuitem", { name: "Ubah alur" }).click();
+    const editFlowDialog = page.getByRole("dialog");
+    await expect(
+      editFlowDialog.getByRole("heading", { name: "Ubah alur" }),
+    ).toBeVisible();
+    await editFlowDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(editFlowDialog).toBeHidden();
+
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    await menu.getByRole("menuitem", { name: "Ekspor JSON" }).click();
+    const mobileExports = await page.evaluate(
+      () => (window as unknown as { __exportDownloads?: string[] }).__exportDownloads ?? [],
+    );
+    expect(mobileExports).toHaveLength(2);
+
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    await menu.getByRole("menuitem", { name: "Hapus alur" }).click();
+    await expect(
+      page.getByRole("dialog").getByRole("heading", { name: "Hapus alur ini?" }),
+    ).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "Batal" }).click();
+  });
+
+  test("Convex retry wiring: error pill + footer, retry against latest remote plan, cancel clears retry, stale snapshot refused", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/dev/planning-harness", { waitUntil: "networkidle" });
+    await expect(
+      page.getByRole("heading", { name: "Menuju Pernikahan" }),
+    ).toBeVisible();
+
+    const savePill = page.locator(".planning-save-pill");
+    const saveFooter = page.locator(".planning-save-status");
+    await expect(savePill).toHaveAttribute("data-state", "saved");
+    await expect(saveFooter).toContainText("Disimpan di cloud");
+
+    // 1. Failing task toggle shows Gagal menyimpan · Coba lagi and matching footer (no contradiction)
+    await page.evaluate(() => window.__planningHarness!.setShouldFail(true));
+    await page
+      .locator(".planning-next-tasks input[type='checkbox']")
+      .first()
+      .click();
+    await expect(savePill).toHaveAttribute("data-state", "error");
+    await expect(savePill).toContainText("Gagal menyimpan");
+    const retryBtn = savePill.getByRole("button", { name: "Coba lagi" });
+    await expect(retryBtn).toBeVisible();
+    const retryBox = await retryBtn.boundingBox();
+    expect(retryBox).not.toBeNull();
+    expect(retryBox!.height).toBeGreaterThanOrEqual(44);
+    await expect(saveFooter).toContainText("Perubahan belum tersimpan");
+    await expect(saveFooter).not.toContainText("Disimpan di cloud");
+
+    // 2. Remote Convex update arrives before retry; Coba lagi replays toggle onto latest plan
+    await page.evaluate(() => {
+      window.__planningHarness!.applyRemoteTaskDone("shared-2");
+      window.__planningHarness!.setShouldFail(false);
+    });
+    await retryBtn.click();
+    await expect(savePill).toHaveAttribute("data-state", "saved");
+    await expect(saveFooter).toContainText("Disimpan di cloud");
+    const planAfterRetry = await page.evaluate(() =>
+      window.__planningHarness!.getPlan(),
+    );
+    expect(
+      planAfterRetry.tasks.find((t) => t.id === "shared-1")?.status,
+    ).toBe("done");
+    expect(
+      planAfterRetry.tasks.find((t) => t.id === "shared-2")?.status,
+    ).toBe("done");
+
+    // 3. Failed target edit cancelled via Batal clears pending retry and never re-applies
+    await page.evaluate(() => window.__planningHarness!.setShouldFail(true));
+    await page.locator(".planning-target-btn").click();
+    const targetDialog = page.getByRole("dialog");
+    await targetDialog
+      .getByLabel("Tanggal target", { exact: true })
+      .fill("2027-10-16");
+    await targetDialog.getByRole("button", { name: "Simpan target" }).click();
+    await expect(
+      targetDialog.getByText(/Perubahan belum tersimpan/i),
+    ).toBeVisible();
+    await expect(savePill).toHaveAttribute("data-state", "error");
+    await targetDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(targetDialog).toBeHidden();
+    await expect(savePill).toHaveAttribute("data-state", "saved");
+    await expect(page.locator(".planning-target-btn")).toContainText(
+      "22 Mei 2027",
+    );
+
+    // 4. Stale snapshot retry from PlanningEditor refuses to overwrite a newer remote update
+    await page.getByRole("tab", { name: "Susun" }).click();
+    const savesBefore = await page.evaluate(
+      () => window.__planningHarness!.getSavedPlans().length,
+    );
+    await page.getByRole("button", { name: "Ubah milestone" }).first().click();
+    const msDialog = page.getByRole("dialog");
+    await msDialog.getByLabel("Nama milestone").fill("Persiapan awal revisi");
+    await msDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(savePill).toHaveAttribute("data-state", "error");
+    await msDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(msDialog).toBeHidden();
+
+    await page.evaluate(() => {
+      window.__planningHarness!.applyRemoteTaskDone("shared-3");
+      window.__planningHarness!.setShouldFail(false);
+    });
+    await savePill.getByRole("button", { name: "Coba lagi" }).click();
+    await expect(
+      page.getByText(/Rencana sudah diperbarui di tempat lain/i),
+    ).toBeVisible();
+    await expect(savePill).toHaveAttribute("data-state", "saved");
+    const afterRefusal = await page.evaluate(() => ({
+      saveCount: window.__planningHarness!.getSavedPlans().length,
+      shared3Status: window.__planningHarness!
+        .getPlan()
+        .tasks.find((t) => t.id === "shared-3")?.status,
+      m1Name: window.__planningHarness!.getPlan().milestones[0]?.name,
+    }));
+    expect(afterRefusal.saveCount).toBe(savesBefore);
+    expect(afterRefusal.shared3Status).toBe("done");
+    expect(afterRefusal.m1Name).toBe("Persiapan awal");
+  });
 });
