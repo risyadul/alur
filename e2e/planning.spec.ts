@@ -2468,14 +2468,14 @@ test.describe("Planning localStorage harness", () => {
       window.__planningHarness!.openControlledTaskSheet("shared-1", {
         ok: false,
         reason: "validation",
-        message: "Dependensi mengacu ke tugas yang tidak tersedia.",
+        message: "Ketergantungan mengacu ke tugas yang tidak tersedia.",
       });
     });
     const valDialog = page.getByRole("dialog", { name: "Ubah tugas" });
     await expect(valDialog).toBeVisible();
     await valDialog.getByRole("button", { name: "Simpan" }).click();
     await expect(valDialog.getByRole("alert")).toContainText(
-      /Dependensi mengacu ke tugas yang tidak tersedia/i,
+      /Ketergantungan mengacu ke tugas yang tidak tersedia/i,
     );
     await expect(valDialog.getByRole("alert")).not.toContainText(
       /Periksa koneksi/i,
@@ -2658,5 +2658,746 @@ test.describe("Planning localStorage harness", () => {
     await taskClearDialog.getByRole("button", { name: "Batal" }).click();
     await expect(taskClearDialog).toBeHidden();
     expect(pageErrors).toEqual([]);
+  });
+
+  test("Ringkasan: Minggu ini, overdue strip to Mingguan, roadmap reference lines, Perlu perhatian, and visible template note", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await clearLocalAlur(page);
+
+    await page.evaluate(() => {
+      const seeded = {
+        schemaVersion: 1,
+        flows: [
+          {
+            id: "views-polish-e2e",
+            name: "Menuju Pernikahan",
+            tujuan: "Persiapan pernikahan yang terencana",
+            createdAt: 1762646400000,
+            type: "planning",
+            stages: [],
+            planning: {
+              schemaVersion: 1,
+              templateId: "wedding",
+              scenarioId: "may",
+              targetDate: "2027-05-22",
+              milestones: [
+                {
+                  id: "M1",
+                  templateKey: "M1",
+                  name: "Persiapan awal",
+                  description: "Pertemuan keluarga dan kesehatan.",
+                  startDate: "2026-11-09",
+                  endDate: "2026-12-27",
+                  definitionOfDone: ["Pertemuan keluarga terlaksana"],
+                  manuallyApproved: false,
+                },
+                {
+                  id: "M2",
+                  templateKey: "M2",
+                  name: "Persiapan acara pernikahan",
+                  startDate: "2026-11-09",
+                  endDate: "2027-02-28",
+                  definitionOfDone: ["Tanggal disepakati"],
+                  manuallyApproved: false,
+                },
+                {
+                  id: "M3",
+                  templateKey: "M3",
+                  name: "Kesiapan & keselarasan",
+                  startDate: "2027-01-04",
+                  endDate: "2027-03-28",
+                  definitionOfDone: ["Konseling pranikah selesai"],
+                  manuallyApproved: false,
+                },
+                {
+                  id: "M4",
+                  templateKey: "M4",
+                  name: "Finalisasi & pelaksanaan",
+                  startDate: "2027-03-01",
+                  endDate: "2027-05-22",
+                  definitionOfDone: ["Dokumen akad diverifikasi"],
+                  manuallyApproved: false,
+                },
+              ],
+              tasks: [
+                {
+                  id: "t-overdue-1",
+                  title: "Riset tempat dan anggaran",
+                  milestoneIds: ["M2"],
+                  priority: "P1",
+                  status: "todo",
+                  startDate: "2026-11-09",
+                  dueDate: "2026-11-15",
+                  dependencies: [],
+                  assignee: "Fikri",
+                },
+                {
+                  id: "t-overdue-unassigned",
+                  title: "Petakan peserta keluarga",
+                  milestoneIds: ["M1"],
+                  priority: "P1",
+                  status: "todo",
+                  startDate: "2026-11-16",
+                  dueDate: "2026-11-22",
+                  dependencies: [],
+                },
+                {
+                  id: "t-week-done",
+                  title: "Diskusikan bacaan bersama",
+                  milestoneIds: ["M1"],
+                  priority: "P1",
+                  status: "done",
+                  startDate: "2026-11-30",
+                  dueDate: "2026-12-06",
+                  dependencies: [],
+                  assignee: "Berdua",
+                  completedAt: "2026-12-05",
+                },
+                {
+                  id: "t-week-open",
+                  title: "Pemeriksaan kesehatan pranikah",
+                  milestoneIds: ["M1"],
+                  priority: "P1",
+                  status: "in_progress",
+                  startDate: "2026-11-30",
+                  dueDate: "2026-12-06",
+                  dependencies: [],
+                  assignee: "Nadia",
+                },
+                {
+                  id: "t-waiting",
+                  title: "Tinjau kesiapan keluarga",
+                  milestoneIds: ["M1"],
+                  priority: "P0",
+                  status: "todo",
+                  startDate: "2026-12-21",
+                  dueDate: "2026-12-27",
+                  dependencies: ["t-week-open"],
+                  assignee: "Berdua",
+                },
+                {
+                  id: "t-m3-done",
+                  title: "Ikuti konseling pranikah",
+                  milestoneIds: ["M3"],
+                  priority: "P1",
+                  status: "done",
+                  startDate: "2027-02-01",
+                  dueDate: "2027-02-10",
+                  dependencies: [],
+                  assignee: "Berdua",
+                  completedAt: "2026-12-06",
+                },
+                {
+                  id: "t-m4-future",
+                  title: "Pelaksanaan akad dan walimah",
+                  milestoneIds: ["M4"],
+                  priority: "P0",
+                  status: "todo",
+                  startDate: "2027-05-16",
+                  dueDate: "2027-05-22",
+                  dependencies: [],
+                  assignee: "Berdua",
+                },
+              ],
+            },
+          },
+        ],
+      };
+      window.localStorage.setItem("alurflow:data", JSON.stringify(seeded));
+    });
+
+    await page.goto("/f/views-polish-e2e", { waitUntil: "networkidle" });
+    await expect(
+      page.getByRole("heading", { name: "Minggu ini" }),
+    ).toBeVisible();
+
+    // 1. Overdue strip shows count and links straight to Mingguan
+    const overdueStrip = page.locator("[data-ringkasan-overdue]");
+    await expect(overdueStrip).toBeVisible();
+    await expect(overdueStrip).toContainText("Terlambat · 2 tugas");
+    await expect(overdueStrip).toContainText("Riset tempat dan anggaran");
+    await expect(overdueStrip).toContainText("Petakan peserta keluarga");
+
+    // 2. This week section shows 1/2 selesai and both this-week tasks
+    const mingguCard = page.locator(".planning-minggu-card");
+    await expect(mingguCard).toContainText("Tenggat minggu ini · 1/2 selesai");
+    await expect(mingguCard).toContainText("Pemeriksaan kesehatan pranikah");
+    await expect(mingguCard).toContainText("Diskusikan bacaan bersama");
+
+    // 3. Roadmap has shared month axis with today and target lines/labels
+    await expect(page.locator('[data-roadmap-ref="today"]')).toBeVisible();
+    await expect(page.locator('[data-roadmap-ref="target"]')).toBeVisible();
+    await expect(page.locator('[data-roadmap-ref="today"]')).toHaveText(
+      "Hari ini",
+    );
+    await expect(page.locator('[data-roadmap-ref="target"]')).toHaveText(
+      "Target",
+    );
+
+    // 4. Template schedule note stays directly visible (not collapsed inside <details>)
+    const templateNote = page.locator("[data-template-schedule-note]");
+    await expect(templateNote).toBeVisible();
+    await expect(templateNote).toContainText("Tentang jadwal template.");
+    await expect(page.locator("details.planning-template-note")).toHaveCount(0);
+
+    // 5. Perlu perhatian shows all 3 categories with interactive actions
+    const attention = page.locator("[data-ringkasan-attention]");
+    await expect(
+      attention.locator('[data-attention-group="waiting"]'),
+    ).toContainText("Tinjau kesiapan keluarga");
+    await expect(
+      attention.locator('[data-attention-group="unassigned"]'),
+    ).toContainText("Petakan peserta keluarga");
+    await expect(
+      attention.locator('[data-attention-group="review"]'),
+    ).toContainText("03 Kesiapan & keselarasan");
+
+    // Clicking unassigned item opens task editor focused on Penanggung jawab
+    await attention
+      .locator('[data-attention-group="unassigned"] button')
+      .first()
+      .click();
+    const taskDialog = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(taskDialog).toBeVisible();
+    await expect(taskDialog.getByLabel("Penanggung jawab")).toBeFocused();
+    await taskDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(taskDialog).toBeHidden();
+
+    // Clicking review milestone jumps directly to Susun with M3 open
+    await attention
+      .locator('[data-attention-group="review"] button')
+      .first()
+      .click();
+    await expect(
+      page.getByRole("tab", { name: "Susun" }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator('details[data-milestone-id="M3"]')).toHaveAttribute(
+      "open",
+      "",
+    );
+
+    // Return to Ringkasan and click overdue strip link -> opens Mingguan
+    await page.getByRole("tab", { name: "Ringkasan" }).click();
+    await page
+      .locator("[data-ringkasan-overdue]")
+      .getByRole("button", { name: "Lihat di Mingguan" })
+      .click();
+    await expect(
+      page.getByRole("tab", { name: "Mingguan" }),
+    ).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("Mingguan: month groups with sticky labels, thin empty weeks, open Terlambat panel, jump button, and active filter chips", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await clearLocalAlur(page);
+
+    await page.evaluate(() => {
+      const seeded = {
+        schemaVersion: 1,
+        flows: [
+          {
+            id: "weekly-polish-e2e",
+            name: "Menuju Pernikahan",
+            tujuan: "",
+            createdAt: 1762646400000,
+            type: "planning",
+            stages: [],
+            planning: {
+              schemaVersion: 1,
+              templateId: "wedding",
+              scenarioId: "may",
+              targetDate: "2027-05-22",
+              milestones: [
+                {
+                  id: "M1",
+                  templateKey: "M1",
+                  name: "Persiapan awal",
+                  startDate: "2026-11-09",
+                  endDate: "2026-12-27",
+                  definitionOfDone: ["Selesai"],
+                },
+                {
+                  id: "M2",
+                  templateKey: "M2",
+                  name: "Persiapan acara",
+                  startDate: "2026-11-09",
+                  endDate: "2027-02-28",
+                  definitionOfDone: ["Selesai"],
+                },
+              ],
+              tasks: [
+                {
+                  id: "w-late-1",
+                  title: "Tugas terlambat Nadia",
+                  milestoneIds: ["M1"],
+                  priority: "P0",
+                  status: "todo",
+                  dueDate: "2026-11-15",
+                  dependencies: [],
+                  assignee: "Nadia",
+                },
+                {
+                  id: "w-late-unassigned",
+                  title: "Tugas tanpa PJ",
+                  milestoneIds: ["M1"],
+                  priority: "P1",
+                  status: "in_progress",
+                  dueDate: "2026-11-22",
+                  dependencies: [],
+                },
+                {
+                  id: "w-this-week",
+                  title: "Tugas minggu ini",
+                  milestoneIds: ["M2"],
+                  priority: "P1",
+                  status: "todo",
+                  dueDate: "2026-12-06",
+                  dependencies: [],
+                  assignee: "Fikri",
+                },
+                {
+                  id: "w-future-done",
+                  title: "Tugas selesai Februari",
+                  milestoneIds: ["M2"],
+                  priority: "P1",
+                  status: "done",
+                  dueDate: "2027-02-14",
+                  dependencies: [],
+                  assignee: "Fikri",
+                  completedAt: "2026-12-05",
+                },
+              ],
+            },
+          },
+        ],
+      };
+      window.localStorage.setItem("alurflow:data", JSON.stringify(seeded));
+    });
+
+    await page.goto("/f/weekly-polish-e2e", { waitUntil: "networkidle" });
+    await page.getByRole("tab", { name: "Mingguan" }).click();
+
+    // 1. Terlambat (2) panel is open by default and collapsible
+    const overdue = page.locator("[data-weekly-overdue]");
+    await expect(overdue).toBeVisible();
+    await expect(overdue).toHaveAttribute("open", "");
+    await expect(overdue.locator("h3")).toHaveText("Terlambat (2)");
+    await overdue.locator("summary").click();
+    await expect(overdue).not.toHaveAttribute("open", "");
+    await overdue.locator("summary").click();
+    await expect(overdue).toHaveAttribute("open", "");
+
+    // 2. Weeks grouped by month with sticky month labels; empty weeks shown as one thin row
+    const monthLabels = page.locator(".planning-month-label");
+    await expect(monthLabels.first()).toContainText("November 2026");
+    const monthPosition = await monthLabels
+      .first()
+      .evaluate((el) => getComputedStyle(el).position);
+    expect(monthPosition).toBe("sticky");
+
+    const emptyWeeks = page.locator('[data-week-empty="true"]');
+    expect(await emptyWeeks.count()).toBeGreaterThan(5);
+    await expect(emptyWeeks.first()).toContainText("tidak ada tugas");
+    const emptyWeekHeight = (await emptyWeeks.first().boundingBox())!.height;
+    expect(emptyWeekHeight).toBeLessThan(60);
+
+    // 3. Lompat ke minggu ini scrolls current week into view and focuses its heading
+    const jumpBtn = page.getByRole("button", { name: "Lompat ke minggu ini" });
+    await expect(jumpBtn).toBeVisible();
+    await jumpBtn.click();
+    const currentWeek = page.locator('[data-week-current="true"]');
+    await expect(currentWeek).toBeInViewport();
+    await expect(currentWeek.locator("h4")).toBeFocused();
+    await expect(currentWeek).toContainText("Minggu ini");
+
+    // 4. Filters (milestone, Penanggung jawab including Tanpa, status) shown as removable chips with visible counts
+    const filterBar = page.locator("[data-filter-bar]");
+    await expect(filterBar.locator("[data-filter-count]")).toHaveText(
+      "Semua 4 tugas",
+    );
+
+    await filterBar.getByLabel("Penanggung jawab").selectOption("__unassigned__");
+    await expect(filterBar.locator("[data-filter-count]")).toHaveText(
+      "Menampilkan 1 dari 4 tugas",
+    );
+    const activeFilters = filterBar.locator("[data-active-filters]");
+    await expect(activeFilters).toBeVisible();
+    await expect(
+      activeFilters.locator('[data-active-filter="assignee"]'),
+    ).toContainText("Penanggung jawab: Tanpa penanggung jawab");
+    await expect(page.locator("[data-weekly-overdue] h3")).toHaveText(
+      "Terlambat (1)",
+    );
+
+    // Combine with status=done -> 0 matches shows explicit empty filter state with reset
+    await filterBar.getByLabel("Status").selectOption("done");
+    await expect(filterBar.locator("[data-filter-count]")).toHaveText(
+      "Menampilkan 0 dari 4 tugas",
+    );
+    await expect(page.getByText("Tidak ada tugas yang cocok")).toBeVisible();
+
+    // Remove just the status chip -> back to 1 match
+    await activeFilters
+      .getByRole("button", { name: "Hapus filter Status: Selesai" })
+      .click();
+    await expect(filterBar.locator("[data-filter-count]")).toHaveText(
+      "Menampilkan 1 dari 4 tugas",
+    );
+
+    // Filter by milestone + open status, then reset all via Kosongkan filter
+    await filterBar.getByLabel("Milestone").selectOption("M1");
+    await filterBar.getByLabel("Status").selectOption("open");
+    await expect(
+      activeFilters.locator('[data-active-filter="milestoneId"]'),
+    ).toContainText("01 Persiapan awal");
+    await expect(
+      activeFilters.locator('[data-active-filter="status"]'),
+    ).toContainText("Status: Belum selesai");
+
+    await activeFilters.getByRole("button", { name: "Kosongkan filter" }).click();
+    await expect(activeFilters).toHaveCount(0);
+    await expect(filterBar.locator("[data-filter-count]")).toHaveText(
+      "Semua 4 tugas",
+    );
+  });
+
+  test("Timeline: reference lines, grouped tasks, Bulanan/Mingguan scale, adaptive legend, no clipped month labels, and mobile auto-scroll", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await clearLocalAlur(page);
+
+    await page.evaluate(() => {
+      const seeded = {
+        schemaVersion: 1,
+        flows: [
+          {
+            id: "timeline-polish-e2e",
+            name: "Menuju Pernikahan",
+            tujuan: "",
+            createdAt: 1762646400000,
+            type: "planning",
+            stages: [],
+            planning: {
+              schemaVersion: 1,
+              templateId: "wedding",
+              scenarioId: "may",
+              targetDate: "2027-05-22",
+              milestones: [
+                {
+                  id: "M1",
+                  templateKey: "M1",
+                  name: "Persiapan awal",
+                  startDate: "2026-11-09",
+                  endDate: "2026-12-27",
+                  definitionOfDone: ["Selesai"],
+                },
+                {
+                  id: "M2",
+                  templateKey: "M2",
+                  name: "Finalisasi & pelaksanaan",
+                  startDate: "2027-02-01",
+                  endDate: "2027-05-22",
+                  definitionOfDone: ["Selesai"],
+                },
+              ],
+              tasks: [
+                {
+                  id: "tl-done",
+                  title: "Pertemuan keluarga",
+                  milestoneIds: ["M1"],
+                  priority: "P1",
+                  status: "done",
+                  startDate: "2026-11-09",
+                  dueDate: "2026-11-15",
+                  dependencies: [],
+                  assignee: "Berdua",
+                },
+                {
+                  id: "tl-late",
+                  title: "Riset gedung",
+                  milestoneIds: ["M1"],
+                  priority: "P1",
+                  status: "todo",
+                  startDate: "2026-11-16",
+                  dueDate: "2026-11-22",
+                  dependencies: [],
+                  assignee: "Fikri",
+                },
+                {
+                  id: "tl-wait",
+                  title: "Konfirmasi vendor",
+                  milestoneIds: ["M2"],
+                  priority: "P0",
+                  status: "todo",
+                  startDate: "2027-03-01",
+                  dueDate: "2027-03-20",
+                  dependencies: ["tl-late"],
+                  assignee: "Nadia",
+                },
+              ],
+            },
+          },
+        ],
+      };
+      window.localStorage.setItem("alurflow:data", JSON.stringify(seeded));
+    });
+
+    await page.goto("/f/timeline-polish-e2e", { waitUntil: "networkidle" });
+    await page.getByRole("tab", { name: "Timeline" }).click();
+
+    // 1. Today and target reference lines + labels are rendered
+    await expect(page.locator('[data-timeline-ref="today"]')).toBeVisible();
+    await expect(page.locator('[data-timeline-ref="target"]')).toBeVisible();
+    await expect(
+      page.locator('[data-timeline-ref-label="today"]'),
+    ).toContainText("Hari ini");
+    await expect(
+      page.locator('[data-timeline-ref-label="target"]'),
+    ).toContainText("Target");
+
+    // 2. Tasks are grouped under their milestone and milestone bars have progress fill + accessible label
+    const m1Group = page.locator('[data-timeline-group="M1"]');
+    await expect(
+      m1Group.locator('[data-timeline-task-id="tl-done"]'),
+    ).toBeVisible();
+    await expect(
+      m1Group.locator('[data-timeline-task-id="tl-late"]'),
+    ).toBeVisible();
+    await expect(
+      m1Group.locator('[data-timeline-task-id="tl-wait"]'),
+    ).toHaveCount(0);
+    await expect(
+      page.locator('[data-timeline-group="M2"] [data-timeline-task-id="tl-wait"]'),
+    ).toBeVisible();
+
+    const m1BarBtn = m1Group.locator(".planning-timeline-bar-hit");
+    await expect(m1BarBtn).toHaveAttribute(
+      "aria-label",
+      /Persiapan awal.*50% selesai/,
+    );
+    const fillWidth = await m1BarBtn
+      .locator(".planning-timeline-bar-fill")
+      .evaluate((el) => (el as HTMLElement).style.width);
+    expect(fillWidth).toBe("50%");
+
+    // Task bar is keyboard-accessible button with text alternative and opens task editor
+    const waitBarBtn = page.locator(
+      '[data-timeline-task-id="tl-wait"] .planning-timeline-taskbar-hit',
+    );
+    await expect(waitBarBtn).toHaveAttribute(
+      "aria-label",
+      /Konfirmasi vendor.*menunggu tugas lain/,
+    );
+    await waitBarBtn.focus();
+    await expect(waitBarBtn).toBeFocused();
+    await page.keyboard.press("Enter");
+    const taskSheet = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(taskSheet).toBeVisible();
+    await taskSheet.getByRole("button", { name: "Batal" }).click();
+    await expect(taskSheet).toBeHidden();
+
+    // 3. Adaptive legend shows ONLY encodings on screen
+    const legendKeys = async () =>
+      page
+        .locator("[data-timeline-legend] [data-legend-key]")
+        .evaluateAll((els) => els.map((e) => e.getAttribute("data-legend-key")));
+    expect(await legendKeys()).toEqual([
+      "milestone",
+      "task-done",
+      "task-late",
+      "task-waiting",
+      "today",
+      "target",
+    ]);
+
+    // Toggling Tampilkan tugas OFF removes all task swatches from legend
+    await page.getByLabel("Tampilkan tugas").uncheck();
+    expect(await legendKeys()).toEqual(["milestone", "today", "target"]);
+    await page.getByLabel("Tampilkan tugas").check();
+
+    // 4. Bulanan and Mingguan scales have no clipped month labels
+    for (const scaleName of ["Bulanan", "Mingguan"] as const) {
+      await page
+        .locator("[data-timeline-scale]")
+        .getByRole("button", { name: scaleName })
+        .click();
+      const clipCheck = await page.evaluate(() => {
+        const table = document.querySelector<HTMLElement>(
+          ".planning-timeline-table",
+        )!;
+        const labels = Array.from(
+          document.querySelectorAll<HTMLElement>(
+            ".planning-timeline-axis-label",
+          ),
+        );
+        const tRect = table.getBoundingClientRect();
+        return labels.map((l) => ({
+          text: l.textContent,
+          clipped: l.getBoundingClientRect().right > tRect.right + 1,
+        }));
+      });
+      expect(clipCheck.length).toBeGreaterThanOrEqual(7);
+      expect(clipCheck.every((c) => !c.clipped)).toBe(true);
+    }
+
+    // 5. Mobile 390px: sticky label column, visible swipe cue, auto-scroll to today (with reduced-motion respected), zero page overflow
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("tab", { name: "Ringkasan" }).click();
+    await page.getByRole("tab", { name: "Timeline" }).click();
+
+    await expect(page.locator("[data-timeline-swipe-cue]")).toBeVisible();
+    await expect
+      .poll(async () =>
+        page
+          .locator("[data-timeline-scroller]")
+          .evaluate((el) => el.scrollLeft),
+      )
+      .toBeGreaterThan(0);
+
+    const mobileMetrics = await page.evaluate(() => {
+      const label = document.querySelector<HTMLElement>(
+        ".planning-timeline-label",
+      )!;
+      const cs = getComputedStyle(label);
+      return {
+        stickyPosition: cs.position,
+        labelWidth: label.getBoundingClientRect().width,
+        pageOverflow:
+          document.documentElement.scrollWidth - window.innerWidth,
+      };
+    });
+    expect(mobileMetrics.stickyPosition).toBe("sticky");
+    expect(mobileMetrics.labelWidth).toBeLessThanOrEqual(142);
+    expect(mobileMetrics.pageOverflow).toBeLessThanOrEqual(0);
+  });
+
+  test("Empty states across all five views have purposeful primary actions, unified glossary, and zero mobile overflow", async ({
+    page,
+  }) => {
+    await clearLocalAlur(page);
+
+    await page.evaluate(() => {
+      const seeded = {
+        schemaVersion: 1,
+        flows: [
+          {
+            id: "empty-views-e2e",
+            name: "Pindahan rumah",
+            tujuan: "",
+            createdAt: 1762646400000,
+            type: "planning",
+            stages: [],
+            planning: {
+              schemaVersion: 1,
+              targetDate: "2027-03-01",
+              milestones: [],
+              tasks: [],
+            },
+          },
+        ],
+      };
+      window.localStorage.setItem("alurflow:data", JSON.stringify(seeded));
+    });
+
+    for (const [width, height] of [
+      [1440, 900],
+      [390, 844],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto("/f/empty-views-e2e", { waitUntil: "networkidle" });
+
+      // Blank plan opens on Susun with primary "Tambah milestone pertama" action
+      await expect(page.getByRole("tab", { name: "Susun" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      const susunCta = page.getByRole("button", {
+        name: "Tambah milestone pertama",
+      });
+      await expect(susunCta).toBeVisible();
+      expect((await susunCta.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+
+      // Ringkasan empty state: purposeful CTA opens milestone creation sheet, suppresses empty quick links
+      await page.getByRole("tab", { name: "Ringkasan" }).click();
+      await expect(
+        page.getByRole("heading", {
+          name: "Ringkasan muncul setelah ada milestone",
+        }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Buka checklist mingguan" }),
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: "Lihat timeline" }),
+      ).toHaveCount(0);
+      await page
+        .getByRole("button", { name: "Tambah milestone pertama" })
+        .click();
+      const msDialog = page.getByRole("dialog", { name: "Tambah milestone" });
+      await expect(msDialog).toBeVisible();
+      await msDialog.getByRole("button", { name: "Batal" }).click();
+      await expect(msDialog).toBeHidden();
+
+      // Mingguan empty state: hides filter bar, offers Buka Susun primary action
+      await page.getByRole("tab", { name: "Mingguan" }).click();
+      await expect(
+        page.getByRole("heading", {
+          name: "Belum ada tugas untuk dijadwalkan",
+        }),
+      ).toBeVisible();
+      await expect(page.locator("[data-filter-bar]")).toHaveCount(0);
+      await page.getByRole("button", { name: "Buka Susun" }).click();
+      await expect(page.getByRole("tab", { name: "Susun" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+
+      // Timeline empty state: hides filter bar and legend, offers Buka Susun
+      await page.getByRole("tab", { name: "Timeline" }).click();
+      await expect(
+        page.getByRole("heading", { name: "Timeline masih kosong" }),
+      ).toBeVisible();
+      await expect(page.locator("[data-filter-bar]")).toHaveCount(0);
+      await expect(page.locator("[data-timeline-legend]")).toHaveCount(0);
+      await page.getByRole("button", { name: "Buka Susun" }).click();
+      await expect(page.getByRole("tab", { name: "Susun" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+
+      // Peta empty state: offers Buka Susun
+      await page.getByRole("tab", { name: "Peta" }).click();
+      await expect(page.getByText("Belum ada milestone")).toBeVisible();
+      await page.getByRole("button", { name: "Buka Susun" }).click();
+      await expect(page.getByRole("tab", { name: "Susun" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+
+      if (width === 390) {
+        for (const tabName of [
+          "Ringkasan",
+          "Susun",
+          "Mingguan",
+          "Timeline",
+          "Peta",
+        ]) {
+          await page.getByRole("tab", { name: tabName }).click();
+          const overflow = await page.evaluate(
+            () => document.documentElement.scrollWidth - window.innerWidth,
+          );
+          expect(
+            overflow,
+            `empty ${tabName} horizontal overflow at 390px`,
+          ).toBeLessThanOrEqual(0);
+        }
+      }
+    }
   });
 });
