@@ -8,6 +8,8 @@ export interface Item {
   desc: string;
   /** Penanda selesai — dicentang di tab Susun, ditampilkan (baca-saja) di peta. */
   done: boolean;
+  /** Penanda perhatian baca-saja (mis. tugas terlambat di Peta Planning); tidak disimpan. */
+  attention?: boolean;
 }
 
 export interface Stage {

@@ -4,19 +4,28 @@ import {
   addDays,
   applyTargetDateChange,
   blockedBy,
+  buildTaskChips,
   canApproveMilestone,
   defaultPlanningTab,
   formatDateRange,
   formatShortDate,
+  formatTaskDue,
   isCalendarDate,
   isPlanningData,
+  isTaskLate,
+  mergeEditedTask,
+  MILESTONE_STATUS_LABELS,
   milestoneProgress,
   milestoneStatus,
+  milestoneStatusKey,
   msUntilNextLocalMidnight,
+  normalizeTaskForSave,
   parseMilestoneLink,
+  partitionTaskDependencies,
   planningCounts,
   planningStages,
   progress,
+  rebaseTaskDraft,
   reconcileMilestoneApprovals,
   removeMilestone,
   removeTask,
@@ -26,6 +35,9 @@ import {
   setTaskStatus,
   subscribeTodayDate,
   targetCountdown,
+  TASK_PRIORITY_LABELS,
+  TASK_STATUS_LABELS,
+  taskLateDays,
   toggleTaskCompletion,
   validatePlanning,
   weeklyPlan,
@@ -330,7 +342,7 @@ describe("planning schedules and progress", () => {
     for (const task of plan.tasks) task.status = "done";
     expect(milestoneProgress(plan, "M1").percent).toBe(100);
     expect(milestoneStatus(plan, plan.milestones[0])).toBe(
-      "Menunggu konfirmasi DoD",
+      "Menunggu pemeriksaan kriteria",
     );
     plan.milestones[0].manuallyApproved = true;
     expect(milestoneStatus(plan, plan.milestones[0])).toBe("Selesai");
@@ -768,6 +780,471 @@ describe("planning header and navigation helpers", () => {
       // Advancing further after cleanup triggers no more updates
       vi.advanceTimersByTime(48 * 60 * 60 * 1000);
       expect(updates).toEqual(["2026-12-07", "2026-12-08", "2026-12-09"]);
+    });
+  });
+
+  describe("shared visuals helpers (status mapping, late detection, fixed chip order)", () => {
+    it("maps all four milestone status keys and Indonesian labels", () => {
+      const plan = createWeddingPlanningForDate("2027-05-22", "2026-12-06");
+      const m1 = plan.milestones[0];
+
+      // 1. Belum dimulai
+      expect(milestoneStatusKey(plan, m1)).toBe("todo");
+      expect(milestoneStatus(plan, m1)).toBe(MILESTONE_STATUS_LABELS.todo);
+      expect(milestoneStatus(plan, m1)).toBe("Belum dimulai");
+
+      // 2. Berjalan (when a task is in_progress or done)
+      const firstM1Task = plan.tasks.find((t) => t.milestoneIds.includes(m1.id))!;
+      const inProgPlan = setTaskStatus(plan, firstM1Task.id, "in_progress");
+      expect(milestoneStatusKey(inProgPlan, inProgPlan.milestones[0])).toBe("doing");
+      expect(milestoneStatus(inProgPlan, inProgPlan.milestones[0])).toBe("Berjalan");
+
+      // 3. Menunggu pemeriksaan kriteria (all tasks done, not approved)
+      const allDonePlan = {
+        ...plan,
+        tasks: plan.tasks.map((t) =>
+          t.milestoneIds.includes(m1.id) ? { ...t, status: "done" as const } : t,
+        ),
+      };
+      expect(milestoneStatusKey(allDonePlan, allDonePlan.milestones[0])).toBe("review");
+      expect(milestoneStatus(allDonePlan, allDonePlan.milestones[0])).toBe(
+        "Menunggu pemeriksaan kriteria",
+      );
+
+      // 4. Selesai (all tasks done + approved + has criteria)
+      const approvedPlan = {
+        ...allDonePlan,
+        milestones: allDonePlan.milestones.map((m) =>
+          m.id === m1.id ? { ...m, manuallyApproved: true } : m,
+        ),
+      };
+      expect(milestoneStatusKey(approvedPlan, approvedPlan.milestones[0])).toBe("done");
+      expect(milestoneStatus(approvedPlan, approvedPlan.milestones[0])).toBe("Selesai");
+
+      // Approved flag with zero criteria stays in review
+      const zeroCriteriaPlan = {
+        ...approvedPlan,
+        milestones: approvedPlan.milestones.map((m) =>
+          m.id === m1.id ? { ...m, definitionOfDone: [] } : m,
+        ),
+      };
+      expect(milestoneStatusKey(zeroCriteriaPlan, zeroCriteriaPlan.milestones[0])).toBe(
+        "review",
+      );
+    });
+
+    it("detects late tasks accurately and formats due labels for late, today, same-year, and next-year dates", () => {
+      const ref = "2026-12-06";
+
+      expect(taskLateDays({ status: "todo", dueDate: "2026-11-22" }, ref)).toBe(14);
+      expect(isTaskLate({ status: "todo", dueDate: "2026-11-22" }, ref)).toBe(true);
+      expect(formatTaskDue({ status: "todo", dueDate: "2026-11-22" }, ref)).toEqual({
+        text: "Terlambat 14 hari · 22 Nov",
+        isLate: true,
+        isToday: false,
+        lateDays: 14,
+      });
+
+      // Completed task past due date is NOT late
+      expect(taskLateDays({ status: "done", dueDate: "2026-11-22" }, ref)).toBe(0);
+      expect(isTaskLate({ status: "done", dueDate: "2026-11-22" }, ref)).toBe(false);
+      expect(formatTaskDue({ status: "done", dueDate: "2026-11-22" }, ref)).toEqual({
+        text: "22 Nov",
+        isLate: false,
+        isToday: false,
+        lateDays: 0,
+      });
+
+      // Due today
+      expect(formatTaskDue({ status: "in_progress", dueDate: "2026-12-06" }, ref)).toEqual({
+        text: "Hari ini",
+        isLate: false,
+        isToday: true,
+        lateDays: 0,
+      });
+
+      // Future same year vs next year
+      expect(formatTaskDue({ status: "todo", dueDate: "2026-12-27" }, ref)).toEqual({
+        text: "27 Des",
+        isLate: false,
+        isToday: false,
+        lateDays: 0,
+      });
+      expect(formatTaskDue({ status: "todo", dueDate: "2027-01-10" }, ref)).toEqual({
+        text: "10 Jan 2027",
+        isLate: false,
+        isToday: false,
+        lateDays: 0,
+      });
+    });
+
+    it("builds task chips in fixed order with ghost Penanggung jawab, priority, status, waiting, and cross-view milestones", () => {
+      const plan = createWeddingPlanning("may");
+      expect(TASK_PRIORITY_LABELS).toEqual({ P0: "Utama", P1: "Normal" });
+      expect(TASK_STATUS_LABELS).toEqual({
+        todo: "Belum dimulai",
+        in_progress: "Berjalan",
+        done: "Selesai",
+      });
+
+      // Task without assignee, normal priority, todo, no blockers, inside single milestone view
+      const unassigned = { ...plan.tasks[0], assignee: "   ", priority: "P1" as const, status: "todo" as const, dependencies: [] };
+      const singleViewChips = buildTaskChips(plan, unassigned, { showMilestones: false });
+      expect(singleViewChips.map((c) => c.kind)).toEqual(["assignee", "priority", "status"]);
+      expect(singleViewChips[0]).toEqual({
+        kind: "assignee",
+        isEmpty: true,
+        label: "Penanggung jawab",
+      });
+      expect(singleViewChips[1]).toEqual({
+        kind: "priority",
+        value: "P1",
+        label: "Normal",
+      });
+      expect(singleViewChips[2]).toEqual({
+        kind: "status",
+        value: "todo",
+        label: "Belum dimulai",
+      });
+
+      // Task with assignee, P0 Utama, in_progress, multiple incomplete blockers, cross-milestone view
+      const gate = plan.tasks.find((t) => t.id === "followup-1")!;
+      const richTask = {
+        ...gate,
+        assignee: "Nadia",
+        status: "in_progress" as const,
+        milestoneIds: ["M1", "M2"],
+      };
+      const crossViewChips = buildTaskChips(plan, richTask, { showMilestones: true });
+      expect(crossViewChips.map((c) => c.kind)).toEqual([
+        "assignee",
+        "priority",
+        "status",
+        "waiting",
+        "milestone",
+        "milestone",
+      ]);
+      expect(crossViewChips[0]).toEqual({
+        kind: "assignee",
+        isEmpty: false,
+        label: "Nadia",
+      });
+      expect(crossViewChips[1]).toEqual({
+        kind: "priority",
+        value: "P0",
+        label: "Utama",
+      });
+      expect(crossViewChips[2]).toEqual({
+        kind: "status",
+        value: "in_progress",
+        label: "Berjalan",
+      });
+      expect(crossViewChips[3]).toMatchObject({
+        kind: "waiting",
+        extraCount: 2,
+      });
+      if (crossViewChips[3].kind === "waiting") {
+        expect(crossViewChips[3].label).toMatch(/^Menunggu: .+ \+2$/);
+        expect(crossViewChips[3].allTitles).toHaveLength(3);
+      }
+      expect(crossViewChips[4]).toEqual({
+        kind: "milestone",
+        milestoneId: "M1",
+        number: "01",
+        label: "Persiapan awal",
+      });
+      expect(crossViewChips[5]).toEqual({
+        kind: "milestone",
+        milestoneId: "M2",
+        number: "02",
+        label: "Persiapan acara pernikahan",
+      });
+
+      // Completed task omits waiting chip even if dependencies are incomplete
+      const doneGate = { ...richTask, status: "done" as const };
+      const doneChips = buildTaskChips(plan, doneGate, { showMilestones: false });
+      expect(doneChips.map((c) => c.kind)).toEqual(["assignee", "priority", "status"]);
+      expect(doneChips[2]).toEqual({
+        kind: "status",
+        value: "done",
+        label: "Selesai",
+      });
+    });
+
+    it("marks late incomplete tasks with attention flag and overdue copy in planningStages for Peta", () => {
+      const plan = createWeddingPlanning("may");
+      // Make shared-1 done (due 2026-11-15) while shared-2 stays todo (due 2026-11-15)
+      const next = setTaskStatus(plan, "shared-1", "done");
+      const stages = planningStages(next, "2026-12-06");
+      const allItems = stages.flatMap((s) => s.items);
+
+      const doneItem = allItems.find((i) => i.id.endsWith("-shared-1"))!;
+      expect(doneItem.attention).toBeFalsy();
+      expect(doneItem.desc).not.toContain("Terlambat");
+
+      const lateItem = allItems.find((i) => i.id.endsWith("-shared-2"))!;
+      expect(lateItem.attention).toBe(true);
+      expect(lateItem.desc).toContain("Terlambat 21 hari");
+
+      const futureItem = allItems.find((i) => i.id.endsWith("-followup-15"))!;
+      expect(futureItem.attention).toBeFalsy();
+      expect(futureItem.desc).not.toContain("Terlambat");
+    });
+
+    it("partitions task dependencies into waiting and completed without hiding completed dependencies", () => {
+      const plan = createWeddingPlanning("may");
+      const gate = plan.tasks.find((t) => t.id === "followup-1")!;
+      // followup-1 depends on shared-9, shared-13, shared-14
+      const initial = partitionTaskDependencies(plan, gate);
+      expect(initial.waiting.map((t) => t.id)).toEqual([
+        "shared-9",
+        "shared-13",
+        "shared-14",
+      ]);
+      expect(initial.completed).toEqual([]);
+
+      // Complete one dependency -> appears in completed, remaining two stay in waiting
+      const oneDone = setTaskStatus(plan, "shared-9", "done");
+      const mixed = partitionTaskDependencies(oneDone, gate);
+      expect(mixed.waiting.map((t) => t.id)).toEqual(["shared-13", "shared-14"]);
+      expect(mixed.completed.map((t) => t.id)).toEqual(["shared-9"]);
+
+      // Complete all dependencies -> all three remain visible in completed
+      const allDone = gate.dependencies.reduce(
+        (acc, id) => setTaskStatus(acc, id, "done"),
+        plan,
+      );
+      const finished = partitionTaskDependencies(allDone, gate);
+      expect(finished.waiting).toEqual([]);
+      expect(finished.completed.map((t) => t.id)).toEqual([
+        "shared-9",
+        "shared-13",
+        "shared-14",
+      ]);
+    });
+
+    it("merges disjoint task sheet edits onto latest plan, preserves concurrent completion, and detects conflicts or deletions", () => {
+      const basePlan = createWeddingPlanning("may");
+      const original = basePlan.tasks.find((t) => t.id === "shared-1")!;
+      const baseTask = normalizeTaskForSave(original);
+
+      // 1. Concurrent completion elsewhere while user only edits Penanggung jawab -> merge preserves both
+      const remotelyCompletedPlan = setTaskStatus(basePlan, "shared-1", "done");
+      const draftAssigneeOnly = { ...baseTask, assignee: "  Nadia  " };
+      const merged = mergeEditedTask(
+        remotelyCompletedPlan,
+        baseTask,
+        draftAssigneeOnly,
+        true,
+      );
+      expect(merged.ok).toBe(true);
+      if (merged.ok) {
+        const saved = merged.plan.tasks.find((t) => t.id === "shared-1")!;
+        expect(saved.assignee).toBe("Nadia");
+        expect(saved.status).toBe("done");
+        expect(saved.completedAt).toBeTruthy();
+      }
+
+      // 2. True field conflict: remote completed status while user changed status to in_progress -> conflict reported
+      const draftConflictingStatus = {
+        ...baseTask,
+        status: "in_progress" as const,
+      };
+      const conflicted = mergeEditedTask(
+        remotelyCompletedPlan,
+        baseTask,
+        draftConflictingStatus,
+        true,
+      );
+      expect(conflicted.ok).toBe(false);
+      if (!conflicted.ok && conflicted.kind === "conflict") {
+        expect(conflicted.conflictingFields).toEqual(["status"]);
+        expect(conflicted.message).toMatch(/Status/);
+      } else {
+        throw new Error("Expected conflict result");
+      }
+
+      // 3. Task deleted elsewhere while sheet open -> deleted error reported (not silently recreated)
+      const remotelyDeletedPlan = removeTask(basePlan, "shared-1");
+      const deleted = mergeEditedTask(
+        remotelyDeletedPlan,
+        baseTask,
+        draftAssigneeOnly,
+        true,
+      );
+      expect(deleted.ok).toBe(false);
+      if (!deleted.ok) {
+        expect(deleted.kind).toBe("deleted");
+        expect(deleted.message).toMatch(/dihapus/i);
+      }
+
+      // 4. New task creation appends cleanly without conflict
+      const newTask = {
+        id: "new-task-1",
+        title: "  Konfirmasi katering  ",
+        milestoneIds: ["M2"],
+        priority: "P0" as const,
+        status: "todo" as const,
+        dueDate: "2027-01-20",
+        dependencies: [],
+        assignee: "  Fikri ",
+      };
+      const created = mergeEditedTask(basePlan, newTask, newTask, false);
+      expect(created.ok).toBe(true);
+      if (created.ok) {
+        const added = created.plan.tasks.find((t) => t.id === "new-task-1")!;
+        expect(added.title).toBe("Konfirmasi katering");
+        expect(added.assignee).toBe("Fikri");
+      }
+
+      // 5. User changes status while another field changed remotely -> sets completedAt and preserves remote edit;
+      //    reopening a done task clears completedAt and resets milestone manuallyApproved
+      const remoteAssigneeChanged: typeof basePlan = {
+        ...basePlan,
+        tasks: basePlan.tasks.map((t) =>
+          t.id === "shared-1" ? { ...t, assignee: "Ibu Nadia" } : t,
+        ),
+      };
+      const userMarkedDone = mergeEditedTask(
+        remoteAssigneeChanged,
+        baseTask,
+        { ...baseTask, status: "done" },
+        true,
+      );
+      expect(userMarkedDone.ok).toBe(true);
+      if (userMarkedDone.ok) {
+        const doneTask = userMarkedDone.plan.tasks.find(
+          (t) => t.id === "shared-1",
+        )!;
+        expect(doneTask.status).toBe("done");
+        expect(doneTask.completedAt).toBeTruthy();
+        expect(doneTask.assignee).toBe("Ibu Nadia");
+      }
+
+      // Reopen a done task on an approved milestone while remote edited notes -> clears completedAt & resets approval
+      const allM2Done = basePlan.tasks.reduce(
+        (acc, t) =>
+          t.milestoneIds.includes("M2")
+            ? setTaskStatus(acc, t.id, "done")
+            : acc,
+        basePlan,
+      );
+      const approvedM2: typeof basePlan = {
+        ...allM2Done,
+        milestones: allM2Done.milestones.map((m) =>
+          m.id === "M2" ? { ...m, manuallyApproved: true } : m,
+        ),
+      };
+      const doneShared1 = approvedM2.tasks.find((t) => t.id === "shared-1")!;
+      const approvedWithRemoteNote: typeof basePlan = {
+        ...approvedM2,
+        tasks: approvedM2.tasks.map((t) =>
+          t.id === "shared-1" ? { ...t, notes: "Catatan dari perangkat lain" } : t,
+        ),
+      };
+      const reopened = mergeEditedTask(
+        approvedWithRemoteNote,
+        doneShared1,
+        { ...doneShared1, status: "in_progress" },
+        true,
+      );
+      expect(reopened.ok).toBe(true);
+      if (reopened.ok) {
+        const reopenedTask = reopened.plan.tasks.find(
+          (t) => t.id === "shared-1",
+        )!;
+        expect(reopenedTask.status).toBe("in_progress");
+        expect(reopenedTask.completedAt).toBeUndefined();
+        expect(reopenedTask.notes).toBe("Catatan dari perangkat lain");
+        expect(
+          reopened.plan.milestones.find((m) => m.id === "M2")?.manuallyApproved,
+        ).toBe(false);
+      }
+
+      // 6. scenarioDates rewrite only when user edits dates, preserving other scenarios & untouched remote edits
+      const userEditedDue = mergeEditedTask(
+        remoteAssigneeChanged,
+        baseTask,
+        { ...baseTask, dueDate: "2026-11-18" },
+        true,
+      );
+      expect(userEditedDue.ok).toBe(true);
+      if (userEditedDue.ok) {
+        const updated = userEditedDue.plan.tasks.find(
+          (t) => t.id === "shared-1",
+        )!;
+        expect(updated.dueDate).toBe("2026-11-18");
+        expect(updated.scenarioDates?.may.dueDate).toBe("2026-11-18");
+        expect(updated.scenarioDates?.march).toEqual(
+          original.scenarioDates?.march,
+        );
+        expect(updated.assignee).toBe("Ibu Nadia");
+      }
+
+      // 7. Equal concurrent changes on the same field do NOT report a conflict
+      const equalConcurrent = mergeEditedTask(
+        remotelyCompletedPlan,
+        baseTask,
+        { ...baseTask, status: "done" },
+        true,
+      );
+      expect(equalConcurrent.ok).toBe(true);
+      if (equalConcurrent.ok) {
+        expect(
+          equalConcurrent.plan.tasks.find((t) => t.id === "shared-1")?.status,
+        ).toBe("done");
+      }
+
+      // 8. milestoneIds compared as a set: reordering ["M1", "M2"] -> ["M2", "M1"] is NOT treated as an edit
+      const multiMsBasePlan: typeof basePlan = {
+        ...basePlan,
+        tasks: basePlan.tasks.map((t) =>
+          t.id === "shared-1" ? { ...t, milestoneIds: ["M1", "M2"] } : t,
+        ),
+      };
+      const multiMsBase = multiMsBasePlan.tasks.find(
+        (t) => t.id === "shared-1",
+      )!;
+      const remoteAddedM3: typeof basePlan = {
+        ...multiMsBasePlan,
+        tasks: multiMsBasePlan.tasks.map((t) =>
+          t.id === "shared-1" ? { ...t, milestoneIds: ["M1", "M2", "M3"] } : t,
+        ),
+      };
+      const reorderedOnly = mergeEditedTask(
+        remoteAddedM3,
+        multiMsBase,
+        { ...multiMsBase, milestoneIds: ["M2", "M1"], assignee: "Nadia" },
+        true,
+      );
+      expect(reorderedOnly.ok).toBe(true);
+      if (reorderedOnly.ok) {
+        const saved = reorderedOnly.plan.tasks.find(
+          (t) => t.id === "shared-1",
+        )!;
+        expect(saved.milestoneIds).toEqual(["M1", "M2", "M3"]);
+        expect(saved.assignee).toBe("Nadia");
+      }
+
+      // 9. rebaseTaskDraft preserves user's non-conflicting edits while taking remote values for conflicts
+      const latestAfterRemote = remotelyCompletedPlan.tasks.find(
+        (t) => t.id === "shared-1",
+      )!;
+      const userDraftWithNotesAndConflict = {
+        ...baseTask,
+        status: "in_progress" as const,
+        notes: "Catatan panjang yang tidak boleh hilang",
+        assignee: "Nadia",
+      };
+      const rebased = rebaseTaskDraft(
+        latestAfterRemote,
+        baseTask,
+        userDraftWithNotesAndConflict,
+      );
+      expect(rebased.status).toBe("done");
+      expect(rebased.completedAt).toBe(latestAfterRemote.completedAt);
+      expect(rebased.notes).toBe("Catatan panjang yang tidak boleh hilang");
+      expect(rebased.assignee).toBe("Nadia");
     });
   });
 });

@@ -1,115 +1,39 @@
 import {
-  blockedBy,
-  formatDate,
+  isTaskLate,
   progress,
-  setTaskStatus,
-  todayDate,
   weeklyPlan,
   type PlanningData,
   type PlanningTask,
 } from "@/lib/planning";
 import { ChevronDown, Check } from "@/components/ui/icons";
-import type { SavePlanning } from "./PlanningEditor";
 import { formatDateRange } from "./PlanningFields";
+import { TaskList, type TaskEditOptions } from "./TaskRow";
 
-type ChecklistProps = {
+type WeeklyProps = {
   tasks: PlanningTask[];
   plan: PlanningData;
+  today: string;
   busy: boolean;
-  onSave: SavePlanning;
-  onToggleTask?: (taskId: string, checked: boolean) => void;
-  emptyMessage?: string;
+  onToggleTask: (taskId: string, checked: boolean) => void;
+  onEditTask: (task: PlanningTask, options?: TaskEditOptions) => void;
   hasFilters?: boolean;
 };
-export function TaskChecklist({
-  tasks,
-  plan,
-  busy,
-  onSave,
-  onToggleTask,
-  emptyMessage = "Tidak ada tugas untuk minggu ini.",
-}: ChecklistProps) {
-  if (!tasks.length)
-    return <p className="planning-empty-inline">{emptyMessage}</p>;
-  return (
-    <ul className="planning-task-list">
-      {tasks.map((task) => {
-        const blocked = blockedBy(plan, task);
-        const overdue = task.status !== "done" && task.dueDate < todayDate();
-        return (
-          <li key={task.id} className="planning-task-row">
-            <label className="planning-task-check">
-              <input
-                type="checkbox"
-                aria-label={`Selesaikan ${task.title}`}
-                checked={task.status === "done"}
-                disabled={busy}
-                onChange={(e) => {
-                  if (onToggleTask) {
-                    onToggleTask(task.id, e.target.checked);
-                  } else {
-                    void onSave(
-                      setTaskStatus(
-                        plan,
-                        task.id,
-                        e.target.checked ? "done" : "todo",
-                      ),
-                    );
-                  }
-                }}
-              />
-            </label>
-            <div>
-              <span
-                className={`planning-task-title ${task.status === "done" ? "planning-task-title-done" : ""}`}
-              >
-                {task.title}
-              </span>
-              <div className="planning-task-meta">
-                <time dateTime={task.dueDate}>
-                  {formatDate(task.dueDate)}
-                  {overdue && " · Terlambat"}
-                </time>
-                <span>{task.assignee || "PIC belum ditentukan"}</span>
-                {task.priority === "P0" && (
-                  <span className="planning-priority">P0 · Utama</span>
-                )}
-                {task.status === "in_progress" && <span>Berjalan</span>}
-              </div>
-              <p className="planning-task-meta">
-                {task.milestoneIds
-                  .map((id) => plan.milestones.find((m) => m.id === id)?.name)
-                  .join(" + ")}
-              </p>
-              {task.expectedOutput && (
-                <p className="planning-task-output">
-                  Hasil: {task.expectedOutput}
-                </p>
-              )}
-              {blocked.length > 0 && task.status !== "done" && (
-                <p className="planning-task-blocked">
-                  Menunggu {blocked.map((t) => t.title).join(", ")}
-                </p>
-              )}
-            </div>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
+
 export function PlanningWeekly({
   plan,
   tasks,
+  today,
   busy,
-  onSave,
   onToggleTask,
+  onEditTask,
   hasFilters = false,
-}: ChecklistProps) {
-  const today = todayDate();
-  const overdue = tasks.filter((t) => t.status !== "done" && t.dueDate < today);
+}: WeeklyProps) {
+  const overdue = tasks
+    .filter((t) => isTaskLate(t, today))
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const visibleIds = new Set(tasks.map((t) => t.id));
   const weeks = weeklyPlan(plan);
+
   return (
     <section>
       <div className="planning-section-heading">
@@ -122,24 +46,34 @@ export function PlanningWeekly({
         </div>
       </div>
       {overdue.length > 0 && (
-        <div className="planning-overdue">
-          <h3>{overdue.length} tugas terlambat</h3>
-          <p>Tugas ini juga tetap tercatat di minggu asal.</p>
-          <TaskChecklist
+        <section
+          className="planning-overdue"
+          data-attention="late"
+          aria-labelledby="planning-overdue-heading"
+        >
+          <div className="planning-overdue-head">
+            <h3 id="planning-overdue-heading">
+              Terlambat · {overdue.length} tugas
+            </h3>
+            <p>Tugas ini juga tetap tercatat di minggu asal.</p>
+          </div>
+          <TaskList
             tasks={overdue}
             plan={plan}
+            today={today}
             busy={busy}
-            onSave={onSave}
-            onToggleTask={onToggleTask}
+            onToggle={onToggleTask}
+            onEdit={onEditTask}
+            showMilestones
           />
-        </div>
+        </section>
       )}
       {weeks.length === 0 ? (
         <div className="planning-empty">
           <h3>Belum ada tugas untuk dijadwalkan</h3>
           <p>
-            Tambahkan milestone dan tugas di Rencana agar jadwal mingguan muncul
-            di sini.
+            Tambahkan milestone dan tugas di Susun agar jadwal mingguan muncul di
+            sini.
           </p>
         </div>
       ) : (
@@ -151,7 +85,9 @@ export function PlanningWeekly({
                 week.tasks.some((task) => visibleIds.has(task.id)),
             )
             .map((week) => {
-              const filtered = week.tasks.filter((t) => visibleIds.has(t.id));
+              const filtered = week.tasks
+                .filter((t) => visibleIds.has(t.id))
+                .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
               const p = progress(filtered);
               const current = week.startDate <= today && week.endDate >= today;
               return (
@@ -186,12 +122,16 @@ export function PlanningWeekly({
                     )}
                   </summary>
                   <div className="planning-week-body">
-                    <TaskChecklist
+                    <TaskList
                       tasks={filtered}
                       plan={plan}
+                      today={today}
                       busy={busy}
-                      onSave={onSave}
-                      onToggleTask={onToggleTask}
+                      onToggle={onToggleTask}
+                      onEdit={onEditTask}
+                      showMilestones
+                      inOriginalWeek
+                      emptyMessage="Tidak ada tugas untuk minggu ini."
                     />
                   </div>
                 </details>

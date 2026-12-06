@@ -17,8 +17,6 @@ import {
   formatDate,
   formatShortDate,
   isCalendarDate,
-  milestoneProgress,
-  milestoneStatus,
   parseMilestoneLink,
   planningCounts,
   planningStages,
@@ -34,6 +32,7 @@ import {
   type PendingSaveRetry,
   type PlanningData,
   type PlanningTab,
+  type PlanningTask,
   type TaskStatus,
 } from "@/lib/planning";
 import {
@@ -66,8 +65,14 @@ import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { PlanningEditor } from "./PlanningEditor";
 import { PlanningDateField } from "./PlanningDateField";
 import { PlanningOverview } from "./PlanningOverview";
+import {
+  PlanningTaskSheet,
+  type EditingTaskSession,
+} from "./PlanningTaskSheet";
 import { PlanningTimeline } from "./PlanningTimeline";
 import { PlanningWeekly } from "./PlanningWeekly";
+import { MilestoneHeader } from "./MilestoneHeader";
+import { TaskList, type TaskEditOptions } from "./TaskRow";
 import {
   formatDateRange,
   PlanningField,
@@ -333,6 +338,13 @@ export function PlanningView({
     null,
   );
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editingTask, setEditingTask] = useState<EditingTaskSession | null>(
+    null,
+  );
+  const [returnMilestoneId, setReturnMilestoneId] = useState<string | null>(
+    null,
+  );
+  const taskEditSeqRef = useRef(0);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const [pendingRetry, setPendingRetry] = useState<PendingSaveRetry | null>(
@@ -359,8 +371,19 @@ export function PlanningView({
       (!priorityFilter || t.priority === priorityFilter) &&
       (!statusFilter || t.status === statusFilter),
   );
-  const stages = useMemo(() => planningStages(plan), [plan]);
-  const selected = plan.milestones.find((m) => m.id === selectedId);
+  const stages = useMemo(() => planningStages(plan, today), [plan, today]);
+  const selectedIndex = plan.milestones.findIndex((m) => m.id === selectedId);
+  const selected =
+    selectedIndex >= 0 ? plan.milestones[selectedIndex] : undefined;
+  const selectedTasks = useMemo(
+    () =>
+      selected
+        ? plan.tasks
+            .filter((t) => t.milestoneIds.includes(selected.id))
+            .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+        : [],
+    [plan.tasks, selected],
+  );
   const proposal = useMemo(
     () =>
       previewTargetDate
@@ -511,6 +534,30 @@ export function PlanningView({
     void save(apply(plan), {
       retry: { kind: "transform", source: "inline", apply },
     });
+  }
+  function openTaskEditor(task: PlanningTask, options?: TaskEditOptions) {
+    if (selectedId) {
+      setReturnMilestoneId(selectedId);
+      setSelectedId(null);
+    } else {
+      setReturnMilestoneId(null);
+    }
+    taskEditSeqRef.current += 1;
+    setEditingTask({
+      task,
+      focusField: options?.focusField ?? "title",
+      seq: taskEditSeqRef.current,
+    });
+  }
+  function closeTaskEditor() {
+    setEditingTask(null);
+    if (returnMilestoneId) {
+      const target = returnMilestoneId;
+      setReturnMilestoneId(null);
+      if (plan.milestones.some((m) => m.id === target)) {
+        setSelectedId(target);
+      }
+    }
   }
   function exportJson() {
     const url = URL.createObjectURL(
@@ -874,9 +921,10 @@ export function PlanningView({
         {tab === "dashboard" && (
           <PlanningOverview
             plan={plan}
+            today={today}
             busy={busy}
-            onSave={save}
             onToggleTask={handleToggleTask}
+            onEditTask={openTaskEditor}
             onSelectMilestone={setSelectedId}
             onTimeline={() => setTab("timeline")}
             onWeekly={() => setTab("mingguan")}
@@ -920,8 +968,10 @@ export function PlanningView({
         {tab === "susun" && (
           <PlanningEditor
             plan={plan}
+            today={today}
             onSave={save}
             onToggleTask={handleToggleTask}
+            onEditTask={openTaskEditor}
             busy={busy}
             resetReasons={resetReasons}
             onDismissResetReason={(milestoneId) =>
@@ -1018,6 +1068,7 @@ export function PlanningView({
               <PlanningTimeline
                 plan={plan}
                 tasks={tasks}
+                today={today}
                 milestoneId={milestoneFilter}
                 onSelectMilestone={setSelectedId}
               />
@@ -1025,9 +1076,10 @@ export function PlanningView({
               <PlanningWeekly
                 plan={plan}
                 tasks={tasks}
+                today={today}
                 busy={busy}
-                onSave={save}
                 onToggleTask={handleToggleTask}
+                onEditTask={openTaskEditor}
                 hasFilters={hasFilters}
               />
             )}
@@ -1476,10 +1528,22 @@ export function PlanningView({
           </>
         )}
       </Sheet>
+      <PlanningTaskSheet
+        plan={plan}
+        session={editingTask}
+        busy={busy}
+        onSave={save}
+        onClose={closeTaskEditor}
+      />
       <Sheet
         isOpen={!!selected}
         onClose={() => setSelectedId(null)}
-        title={selected?.name || "Milestone"}
+        title={
+          selected
+            ? `${String(selectedIndex + 1).padStart(2, "0")} ${selected.name}`
+            : "Milestone"
+        }
+        isWide
         footer={
           selected && (
             <Button
@@ -1493,18 +1557,29 @@ export function PlanningView({
       >
         {selected && (
           <>
-            <p className="t-body text-muted">
-              {formatDateRange(selected.startDate, selected.endDate)}
-            </p>
+            <MilestoneHeader
+              milestone={selected}
+              index={selectedIndex}
+              plan={plan}
+              variant="detail"
+              hideTitle
+            />
             {selected.description && (
-              <p className="t-body">{selected.description}</p>
+              <p className="t-body text-muted">{selected.description}</p>
             )}
-            <div className="planning-detail-progress">
-              <strong>{milestoneProgress(plan, selected.id).percent}%</strong>
-              <span>{milestoneStatus(plan, selected)}</span>
-              <ProgressBar
-                percent={milestoneProgress(plan, selected.id).percent}
-              />
+            <div>
+              <h3 className="t-seksi mb-2">Tugas</h3>
+              <div className="planning-surface-card">
+                <TaskList
+                  tasks={selectedTasks}
+                  plan={plan}
+                  today={today}
+                  busy={busy}
+                  onToggle={handleToggleTask}
+                  onEdit={openTaskEditor}
+                  emptyMessage="Belum ada tugas di milestone ini."
+                />
+              </div>
             </div>
             <div>
               <h3 className="t-seksi mb-3">Kriteria selesai</h3>

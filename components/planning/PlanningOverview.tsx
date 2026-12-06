@@ -1,20 +1,20 @@
 import {
   dayNumber,
-  formatDateRange,
   milestoneProgress,
-  milestoneStatus,
   type PlanningData,
+  type PlanningTask,
 } from "@/lib/planning";
 import { Button } from "@/components/ui/Button";
-import { ChevronDown } from "@/components/ui/icons";
-import { TaskChecklist } from "./PlanningWeekly";
-import type { SavePlanning } from "./PlanningEditor";
+import { ArrowRight } from "@/components/ui/icons";
+import { MilestoneHeader } from "./MilestoneHeader";
+import { TaskList, type TaskEditOptions } from "./TaskRow";
 
 type Props = {
   plan: PlanningData;
+  today: string;
   busy: boolean;
-  onSave: SavePlanning;
-  onToggleTask?: (taskId: string, checked: boolean) => void;
+  onToggleTask: (taskId: string, checked: boolean) => void;
+  onEditTask: (task: PlanningTask, options?: TaskEditOptions) => void;
   onSelectMilestone: (id: string) => void;
   onTimeline: () => void;
   onWeekly: () => void;
@@ -23,9 +23,10 @@ type Props = {
 
 export function PlanningOverview({
   plan,
+  today,
   busy,
-  onSave,
   onToggleTask,
+  onEditTask,
   onSelectMilestone,
   onTimeline,
   onWeekly,
@@ -40,7 +41,7 @@ export function PlanningOverview({
   const last = dates.at(-1) || plan.targetDate;
   const span = Math.max(1, dayNumber(last) - dayNumber(first) + 1);
   const months: { date: string; label: string }[] = [];
-  for (let date = first; date <= last;) {
+  for (let date = first; date <= last; ) {
     months.push({
       date,
       label: new Intl.DateTimeFormat("id-ID", {
@@ -52,6 +53,7 @@ export function PlanningOverview({
     next.setUTCMonth(next.getUTCMonth() + 1, 1);
     date = next.toISOString().slice(0, 10);
   }
+
   return (
     <div className="planning-overview">
       <section
@@ -64,18 +66,22 @@ export function PlanningOverview({
             <p>Diurutkan berdasarkan tenggat.</p>
           </div>
         </div>
-        <TaskChecklist
-          tasks={nextTasks}
-          plan={plan}
-          busy={busy}
-          onSave={onSave}
-          onToggleTask={onToggleTask}
-          emptyMessage={
-            plan.tasks.length
-              ? "Semua tugas selesai. Periksa kriteria selesai di Rencana."
-              : "Tambahkan tugas di Rencana untuk mulai."
-          }
-        />
+        <div className="planning-surface-card">
+          <TaskList
+            tasks={nextTasks}
+            plan={plan}
+            today={today}
+            busy={busy}
+            onToggle={onToggleTask}
+            onEdit={onEditTask}
+            showMilestones
+            emptyMessage={
+              plan.tasks.length
+                ? "Semua tugas selesai. Periksa kriteria selesai di Susun."
+                : "Tambahkan tugas di Susun untuk mulai."
+            }
+          />
+        </div>
         <Button variant="sekunder" className="w-full" onClick={onWeekly}>
           Buka checklist mingguan
         </Button>
@@ -97,7 +103,7 @@ export function PlanningOverview({
             <Button onClick={onEdit}>Tambah milestone</Button>
           </div>
         ) : (
-          <>
+          <div className="planning-surface-card planning-roadmap-card">
             <div className="planning-months" aria-hidden="true">
               {months.map((m) => (
                 <span
@@ -116,46 +122,40 @@ export function PlanningOverview({
                 return (
                   <li key={m.id}>
                     <button
+                      type="button"
                       className="planning-milestone-row"
                       onClick={() => onSelectMilestone(m.id)}
                     >
-                      <span className="planning-index">
-                        {String(index + 1).padStart(2, "0")}
-                      </span>
-                      <span className="planning-milestone-content">
-                        <span className="planning-milestone-title">
-                          {m.name}
+                      <MilestoneHeader
+                        milestone={m}
+                        index={index}
+                        plan={plan}
+                        variant="roadmap"
+                        trailing={
+                          <ArrowRight
+                            width={16}
+                            height={16}
+                            className="planning-ms-arrow"
+                          />
+                        }
+                      />
+                      <span className="planning-roadmap-track">
+                        <span
+                          className="planning-roadmap-range"
+                          style={{
+                            left: `${((dayNumber(m.startDate) - dayNumber(first)) / span) * 100}%`,
+                            width: `${((dayNumber(m.endDate) - dayNumber(m.startDate) + 1) / span) * 100}%`,
+                          }}
+                        >
+                          <span style={{ width: `${p.percent}%` }} />
                         </span>
-                        <span className="planning-milestone-dates">
-                          {formatDateRange(m.startDate, m.endDate)}
-                        </span>
-                        <span className="planning-roadmap-track">
-                          <span
-                            className="planning-roadmap-range"
-                            style={{
-                              left: `${((dayNumber(m.startDate) - dayNumber(first)) / span) * 100}%`,
-                              width: `${((dayNumber(m.endDate) - dayNumber(m.startDate) + 1) / span) * 100}%`,
-                            }}
-                          >
-                            <span style={{ width: `${p.percent}%` }} />
-                          </span>
-                        </span>
-                        <span className="planning-milestone-meta">
-                          <span>{milestoneStatus(plan, m)}</span>
-                          <span>
-                            {p.done}/{p.total} tugas
-                          </span>
-                        </span>
-                      </span>
-                      <span className="planning-milestone-percent">
-                        {p.percent}%<ChevronDown width={16} height={16} />
                       </span>
                     </button>
                   </li>
                 );
               })}
             </ol>
-          </>
+          </div>
         )}
         {plan.templateId === "wedding" && (
           <details className="planning-template-note">

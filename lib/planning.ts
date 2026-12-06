@@ -452,21 +452,174 @@ export function reconcileMilestoneApprovals(
   };
 }
 
-export function milestoneStatus(
+export type MilestoneStatusKey = "todo" | "doing" | "review" | "done";
+
+export const MILESTONE_STATUS_LABELS: Record<MilestoneStatusKey, string> = {
+  todo: "Belum dimulai",
+  doing: "Berjalan",
+  review: "Menunggu pemeriksaan kriteria",
+  done: "Selesai",
+};
+
+export const TASK_PRIORITY_LABELS: Record<Priority, string> = {
+  P0: "Utama",
+  P1: "Normal",
+};
+
+export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
+  todo: "Belum dimulai",
+  in_progress: "Berjalan",
+  done: "Selesai",
+};
+
+export function milestoneStatusKey(
   plan: PlanningData,
   m: PlanningMilestone,
-): string {
+): MilestoneStatusKey {
   const p = milestoneProgress(plan, m.id);
   if (p.total > 0 && p.done === p.total)
     return m.manuallyApproved && canApproveMilestone(plan, m).canApprove
-      ? "Selesai"
-      : "Menunggu konfirmasi DoD";
+      ? "done"
+      : "review";
   return p.done ||
     plan.tasks.some(
       (t) => t.milestoneIds.includes(m.id) && t.status === "in_progress",
     )
-    ? "Berjalan"
-    : "Belum dimulai";
+    ? "doing"
+    : "todo";
+}
+
+export function milestoneStatus(
+  plan: PlanningData,
+  m: PlanningMilestone,
+): string {
+  return MILESTONE_STATUS_LABELS[milestoneStatusKey(plan, m)];
+}
+
+export function taskLateDays(
+  task: Pick<PlanningTask, "status" | "dueDate">,
+  referenceDate: string = todayDate(),
+): number {
+  if (task.status === "done") return 0;
+  const diff = dayNumber(referenceDate) - dayNumber(task.dueDate);
+  return diff > 0 ? diff : 0;
+}
+
+export function isTaskLate(
+  task: Pick<PlanningTask, "status" | "dueDate">,
+  referenceDate: string = todayDate(),
+): boolean {
+  return taskLateDays(task, referenceDate) > 0;
+}
+
+export interface TaskDueDisplay {
+  text: string;
+  isLate: boolean;
+  isToday: boolean;
+  lateDays: number;
+}
+
+export function formatTaskDue(
+  task: Pick<PlanningTask, "status" | "dueDate">,
+  referenceDate: string = todayDate(),
+): TaskDueDisplay {
+  const lateDays = taskLateDays(task, referenceDate);
+  const shortDue =
+    task.dueDate.slice(0, 4) === referenceDate.slice(0, 4)
+      ? formatShortDate(task.dueDate)
+      : formatDate(task.dueDate);
+  if (lateDays > 0) {
+    return {
+      text: `Terlambat ${lateDays} hari · ${shortDue}`,
+      isLate: true,
+      isToday: false,
+      lateDays,
+    };
+  }
+  const isToday = task.status !== "done" && task.dueDate === referenceDate;
+  return {
+    text: isToday ? "Hari ini" : shortDue,
+    isLate: false,
+    isToday,
+    lateDays: 0,
+  };
+}
+
+export type TaskChip =
+  | { kind: "assignee"; isEmpty: boolean; label: string }
+  | { kind: "priority"; value: Priority; label: string }
+  | { kind: "status"; value: TaskStatus; label: string }
+  | {
+      kind: "waiting";
+      firstTitle: string;
+      extraCount: number;
+      allTitles: string[];
+      label: string;
+    }
+  | { kind: "milestone"; milestoneId: string; number: string; label: string };
+
+/**
+ * Build the fixed-order chip sequence for a task row:
+ * 1. Penanggung jawab (ghost "+ Penanggung jawab" when empty)
+ * 2. Prioritas (Utama / Normal)
+ * 3. Status (Belum dimulai / Berjalan / Selesai)
+ * 4. Menunggu: <title> (when incomplete and blocked by incomplete tasks)
+ * 5. Milestone (in cross-milestone views when showMilestones is true)
+ */
+export function buildTaskChips(
+  plan: PlanningData,
+  task: PlanningTask,
+  options: { showMilestones?: boolean } = {},
+): TaskChip[] {
+  const assignee = task.assignee?.trim() ?? "";
+  const chips: TaskChip[] = [
+    assignee
+      ? { kind: "assignee", isEmpty: false, label: assignee }
+      : { kind: "assignee", isEmpty: true, label: "Penanggung jawab" },
+    {
+      kind: "priority",
+      value: task.priority,
+      label: TASK_PRIORITY_LABELS[task.priority],
+    },
+    {
+      kind: "status",
+      value: task.status,
+      label: TASK_STATUS_LABELS[task.status],
+    },
+  ];
+
+  if (task.status !== "done") {
+    const blockers = blockedBy(plan, task);
+    if (blockers.length > 0) {
+      const firstTitle = blockers[0].title;
+      const extraCount = blockers.length - 1;
+      chips.push({
+        kind: "waiting",
+        firstTitle,
+        extraCount,
+        allTitles: blockers.map((b) => b.title),
+        label:
+          extraCount > 0
+            ? `Menunggu: ${firstTitle} +${extraCount}`
+            : `Menunggu: ${firstTitle}`,
+      });
+    }
+  }
+
+  if (options.showMilestones) {
+    for (const milestoneId of task.milestoneIds) {
+      const idx = plan.milestones.findIndex((m) => m.id === milestoneId);
+      if (idx === -1) continue;
+      chips.push({
+        kind: "milestone",
+        milestoneId,
+        number: String(idx + 1).padStart(2, "0"),
+        label: plan.milestones[idx].name,
+      });
+    }
+  }
+
+  return chips;
 }
 export function blockedBy(
   plan: PlanningData,
@@ -475,6 +628,264 @@ export function blockedBy(
   return plan.tasks.filter(
     (t) => task.dependencies.includes(t.id) && t.status !== "done",
   );
+}
+
+export interface TaskDependencySummary {
+  waiting: PlanningTask[];
+  completed: PlanningTask[];
+}
+
+/**
+ * Partition a task's dependencies into incomplete blockers and completed
+ * dependencies so views like Timeline can keep completed dependencies visible
+ * and marked done instead of hiding them.
+ */
+export function partitionTaskDependencies(
+  plan: PlanningData,
+  task: PlanningTask,
+): TaskDependencySummary {
+  const byId = new Map(plan.tasks.map((t) => [t.id, t]));
+  const waiting: PlanningTask[] = [];
+  const completed: PlanningTask[] = [];
+  for (const depId of task.dependencies) {
+    const dep = byId.get(depId);
+    if (!dep) continue;
+    if (dep.status === "done") completed.push(dep);
+    else waiting.push(dep);
+  }
+  return { waiting, completed };
+}
+
+export function normalizeTaskForSave(task: PlanningTask): PlanningTask {
+  const next: PlanningTask = {
+    ...task,
+    title: task.title.trim(),
+  };
+  const assignee = task.assignee?.trim();
+  if (assignee) next.assignee = assignee;
+  else delete next.assignee;
+  const expectedOutput = task.expectedOutput?.trim();
+  if (expectedOutput) next.expectedOutput = expectedOutput;
+  else delete next.expectedOutput;
+  const notes = task.notes?.trim();
+  if (notes) next.notes = notes;
+  else delete next.notes;
+  if (!next.startDate) delete next.startDate;
+  return next;
+}
+
+export type TaskMergeField =
+  | "title"
+  | "milestoneIds"
+  | "priority"
+  | "status"
+  | "startDate"
+  | "dueDate"
+  | "dependencies"
+  | "assignee"
+  | "expectedOutput"
+  | "notes";
+
+const TASK_MERGE_FIELD_LABELS: Record<TaskMergeField, string> = {
+  title: "Judul tugas",
+  milestoneIds: "Milestone",
+  priority: "Prioritas",
+  status: "Status",
+  startDate: "Mulai",
+  dueDate: "Tenggat",
+  dependencies: "Menunggu tugas lain",
+  assignee: "Penanggung jawab",
+  expectedOutput: "Hasil yang diharapkan",
+  notes: "Catatan",
+};
+
+export type MergeEditedTaskResult =
+  | { ok: true; plan: PlanningData }
+  | { ok: false; kind: "deleted"; message: string }
+  | {
+      ok: false;
+      kind: "conflict";
+      conflictingFields: TaskMergeField[];
+      message: string;
+    };
+
+function sameOrderedList(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+function sameStringSet(a: string[], b: string[]): boolean {
+  const sa = [...new Set(a)].sort();
+  const sb = [...new Set(b)].sort();
+  return sameOrderedList(sa, sb);
+}
+
+/**
+ * Three-way field-level merge for PlanningTaskSheet saves:
+ * - Preserves concurrent updates to untouched fields (e.g., task completed
+ *   elsewhere while the user edited Penanggung jawab).
+ * - Reports a conflict when the same field changed both remotely and in the sheet.
+ * - Reports deletion when an existing task was removed while the sheet was open.
+ */
+export function mergeEditedTask(
+  currentPlan: PlanningData,
+  baseTask: PlanningTask,
+  draftTask: PlanningTask,
+  existedAtOpen: boolean,
+): MergeEditedTaskResult {
+  const base = normalizeTaskForSave(baseTask);
+  const draft = normalizeTaskForSave(draftTask);
+
+  if (!existedAtOpen) {
+    const withStatus = setTaskStatus(
+      { ...currentPlan, tasks: [draft] },
+      draft.id,
+      draft.status,
+    ).tasks[0];
+    return {
+      ok: true,
+      plan: {
+        ...currentPlan,
+        tasks: [...currentPlan.tasks, withStatus],
+      },
+    };
+  }
+
+  const currentRaw = currentPlan.tasks.find((t) => t.id === base.id);
+  if (!currentRaw) {
+    return {
+      ok: false,
+      kind: "deleted",
+      message:
+        "Tugas ini sudah dihapus di tempat lain. Tutup dialog untuk melihat data terbaru.",
+    };
+  }
+
+  const current = normalizeTaskForSave(currentRaw);
+  const conflictingFields: TaskMergeField[] = [];
+  const merged: PlanningTask = { ...current };
+  let userChangedStatus = false;
+  let userChangedDates = false;
+
+  const mergeField = <K extends TaskMergeField>(
+    field: K,
+    equal: (a: PlanningTask[K], b: PlanningTask[K]) => boolean,
+  ) => {
+    const userChanged = !equal(base[field], draft[field]);
+    const remoteChanged = !equal(base[field], current[field]);
+    if (userChanged && remoteChanged && !equal(draft[field], current[field])) {
+      conflictingFields.push(field);
+      return;
+    }
+    if (userChanged) {
+      if (draft[field] === undefined) {
+        delete merged[field];
+      } else {
+        merged[field] = draft[field];
+      }
+      if (field === "status") userChangedStatus = true;
+      if (field === "startDate" || field === "dueDate") userChangedDates = true;
+    }
+  };
+
+  const strictEq = <T,>(a: T, b: T) => a === b;
+  mergeField("title", strictEq);
+  mergeField("milestoneIds", sameStringSet);
+  mergeField("priority", strictEq);
+  mergeField("status", strictEq);
+  mergeField("startDate", strictEq);
+  mergeField("dueDate", strictEq);
+  mergeField("dependencies", sameStringSet);
+  mergeField("assignee", strictEq);
+  mergeField("expectedOutput", strictEq);
+  mergeField("notes", strictEq);
+
+  if (conflictingFields.length > 0) {
+    const labels = conflictingFields.map((f) => TASK_MERGE_FIELD_LABELS[f]);
+    return {
+      ok: false,
+      kind: "conflict",
+      conflictingFields,
+      message: `Perubahan pada ${labels.join(", ")} bentrok dengan pembaruan terbaru di tempat lain. Muat data terbaru untuk memeriksa sebelum menyimpan lagi.`,
+    };
+  }
+
+  if (userChangedDates && currentPlan.scenarioId && currentRaw.scenarioDates) {
+    merged.scenarioDates = {
+      ...currentRaw.scenarioDates,
+      [currentPlan.scenarioId]: {
+        startDate: merged.startDate,
+        dueDate: merged.dueDate,
+      },
+    };
+  }
+
+  const withMerged: PlanningData = {
+    ...currentPlan,
+    tasks: currentPlan.tasks.map((t) => (t.id === merged.id ? merged : t)),
+  };
+
+  const finalPlan = userChangedStatus
+    ? setTaskStatus(
+        {
+          ...withMerged,
+          tasks: withMerged.tasks.map((t) =>
+            t.id === merged.id
+              ? { ...t, status: currentRaw.status, completedAt: currentRaw.completedAt }
+              : t,
+          ),
+        },
+        merged.id,
+        merged.status,
+      )
+    : withMerged;
+
+  return { ok: true, plan: finalPlan };
+}
+
+/**
+ * Rebase a task form draft onto the latest stored task after a conflict:
+ * - Conflicting fields and remotely updated untouched fields take `latestTask`.
+ * - Non-conflicting fields edited by the user (where remote did not change that
+ *   field relative to `baseTask`) are preserved in the rebased draft.
+ */
+export function rebaseTaskDraft(
+  latestTask: PlanningTask,
+  baseTask: PlanningTask,
+  draftTask: PlanningTask,
+): PlanningTask {
+  const base = normalizeTaskForSave(baseTask);
+  const draft = normalizeTaskForSave(draftTask);
+  const latest = normalizeTaskForSave(latestTask);
+  const rebased: PlanningTask = { ...latestTask };
+
+  const applyNonConflicting = <K extends TaskMergeField>(
+    field: K,
+    equal: (a: PlanningTask[K], b: PlanningTask[K]) => boolean,
+  ) => {
+    const userChanged = !equal(base[field], draft[field]);
+    const remoteChanged = !equal(base[field], latest[field]);
+    if (userChanged && !remoteChanged) {
+      if (draft[field] === undefined) {
+        delete rebased[field];
+      } else {
+        rebased[field] = draft[field];
+      }
+    }
+  };
+
+  const strictEq = <T,>(a: T, b: T) => a === b;
+  applyNonConflicting("title", strictEq);
+  applyNonConflicting("milestoneIds", sameStringSet);
+  applyNonConflicting("priority", strictEq);
+  applyNonConflicting("status", strictEq);
+  applyNonConflicting("startDate", strictEq);
+  applyNonConflicting("dueDate", strictEq);
+  applyNonConflicting("dependencies", sameStringSet);
+  applyNonConflicting("assignee", strictEq);
+  applyNonConflicting("expectedOutput", strictEq);
+  applyNonConflicting("notes", strictEq);
+
+  return rebased;
 }
 export function setTaskStatus(
   plan: PlanningData,
@@ -753,24 +1164,37 @@ export function resolveRetryPlan(
   return pending.nextPlan;
 }
 
-export function planningStages(plan: PlanningData): Stage[] {
+export function planningStages(
+  plan: PlanningData,
+  referenceDate: string = todayDate(),
+): Stage[] {
   return plan.milestones.map((m) => ({
     id: m.id,
     name: m.name,
     items: plan.tasks
       .filter((t) => t.milestoneIds.includes(m.id))
-      .map((t) => ({
-        id: `${m.id}-${t.id}`,
-        text: t.title,
-        done: t.status === "done",
-        desc: [
-          formatDate(t.dueDate),
-          t.assignee,
-          t.expectedOutput,
-          blockedBy(plan, t).length ? "Menunggu tugas lain" : "",
-        ]
-          .filter(Boolean)
-          .join(" · "),
-      })),
+      .map((t) => {
+        const lateDays = taskLateDays(t, referenceDate);
+        const dueLabel =
+          lateDays > 0
+            ? `Terlambat ${lateDays} hari · ${formatDate(t.dueDate)}`
+            : formatDate(t.dueDate);
+        return {
+          id: `${m.id}-${t.id}`,
+          text: t.title,
+          done: t.status === "done",
+          attention: lateDays > 0 || undefined,
+          desc: [
+            dueLabel,
+            t.assignee?.trim() || "",
+            t.expectedOutput?.trim() || "",
+            t.status !== "done" && blockedBy(plan, t).length
+              ? "Menunggu tugas lain"
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        };
+      }),
   }));
 }

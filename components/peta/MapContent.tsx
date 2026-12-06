@@ -106,6 +106,7 @@ export function MapContent({
                       <ItemNode
                         text={item.text}
                         isDone={item.done}
+                        isAttention={item.attention === true}
                         measureKey={itemKey(item.id)}
                       />
                     </div>
@@ -116,6 +117,7 @@ export function MapContent({
                       >
                         <DescNode
                           text={item.desc}
+                          isAttention={item.attention === true}
                           measureKey={descKey(item.id)}
                         />
                       </div>
