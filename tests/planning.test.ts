@@ -2172,6 +2172,35 @@ describe("planning header and navigation helpers", () => {
       ]);
       // Filtering with sanitized filters does NOT wipe out all tasks
       expect(filterPlanningTasks(basePlan, sanitized).length).toBeGreaterThan(0);
+
+      // P1: sanitizing against the live plan preserves a filter on a milestone added
+      // concurrently (absent from an older saved snapshot), while still dropping truly deleted ids
+      const livePlanWithConcurrentMs = {
+        ...basePlan,
+        milestones: [
+          ...basePlan.milestones,
+          {
+            id: "M-live-concurrent",
+            name: "Milestone kolaborator",
+            startDate: "2027-04-01",
+            endDate: "2027-05-01",
+            definitionOfDone: ["Disetujui"],
+          },
+        ],
+      };
+      const concurrentFilter: PlanningTaskFilters = {
+        milestoneId: "M-live-concurrent",
+        assignee: "",
+        priority: "",
+        status: "",
+      };
+      expect(
+        sanitizeTaskFilters(livePlanWithConcurrentMs, concurrentFilter)
+          .milestoneId,
+      ).toBe("M-live-concurrent");
+      expect(
+        sanitizeTaskFilters(basePlan, concurrentFilter).milestoneId,
+      ).toBe("");
     });
   });
 });

@@ -490,10 +490,6 @@ export function PlanningView({
     if (!inSheet) setErr("");
     try {
       await onSave(prepared.plan);
-      setFilters((prev) => {
-        const sanitized = sanitizeTaskFilters(prepared.plan, prev);
-        return sanitized.milestoneId === prev.milestoneId ? prev : sanitized;
-      });
       setPendingRetry(null);
       setError("");
       if (inModal) setModalError("");
