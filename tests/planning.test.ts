@@ -1988,7 +1988,7 @@ describe("planning header and navigation helpers", () => {
       // Last month starts well before laneWidth so its label has full month column room
       const lastMonth = monthly.months.at(-1)!;
       expect(lastMonth.label).toBe("Mei");
-      expect(monthly.laneWidth - lastMonth.x).toBeGreaterThanOrEqual(120);
+      expect(monthly.laneWidth - lastMonth.x).toBeGreaterThanOrEqual(100);
 
       // Weekly scale includes Monday ticks inside [from, toExclusive)
       expect(weekly.weekTicks.length).toBeGreaterThanOrEqual(28);

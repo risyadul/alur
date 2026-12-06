@@ -2723,7 +2723,7 @@ summary::-webkit-details-marker {
     padding: 4px 8px 4px 18px;
   }
   .planning-timeline-table {
-    --timeline-label-width: 248px;
+    --timeline-label-width: 240px;
   }
   .planning-timeline-title {
     font-size: 13px;

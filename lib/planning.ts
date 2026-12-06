@@ -1971,7 +1971,7 @@ export function computeTimelineAxis(
   const from = monthStart(rawStart);
   const toExclusive = nextMonthStart(rawEnd);
   const totalDays = Math.max(1, dayNumber(toExclusive) - dayNumber(from));
-  const pxPerDay = scale === "week" ? 16 : 4.8;
+  const pxPerDay = scale === "week" ? 16 : 3.8;
   const laneWidth = Math.max(
     scale === "week" ? 960 : 680,
     Math.round(totalDays * pxPerDay),
