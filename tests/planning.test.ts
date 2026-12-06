@@ -7,6 +7,7 @@ import {
   buildActiveFilterChips,
   buildDependencyGroups,
   buildTaskChips,
+  buildTimelineMilestoneGroups,
   canApproveMilestone,
   computeRoadmapAxis,
   computeTimelineAxis,
@@ -15,6 +16,7 @@ import {
   defaultMilestoneDateRange,
   defaultPlanningTab,
   dependencyCycleReason,
+  describeEmptyWeekRow,
   EMPTY_TASK_FILTERS,
   EXISTING_DRAFT_CYCLE_WARNING,
   extractAssigneeNames,
@@ -53,6 +55,7 @@ import {
   resolveDeleteFailureMessage,
   resolveRetryPlan,
   resolveSavePillState,
+  sanitizeTaskFilters,
   SAVE_BUSY_MESSAGE,
   SAVE_CONNECTION_ERROR_MESSAGE,
   DELETE_CONNECTION_ERROR_MESSAGE,
@@ -2079,6 +2082,96 @@ describe("planning header and navigation helpers", () => {
         "today",
         "target",
       ]);
+    });
+
+    it("distinguishes truly empty weeks from filter-hidden weeks (M1), keeps empty/filtered milestones on Timeline (M2), and drops deleted milestone filters (L1)", () => {
+      // M1: truly empty week vs filtered-out week with hidden count
+      expect(describeEmptyWeekRow(0, false)).toEqual({
+        kind: "empty",
+        hiddenCount: 0,
+        suffix: "tidak ada tugas",
+      });
+      expect(describeEmptyWeekRow(0, true)).toEqual({
+        kind: "empty",
+        hiddenCount: 0,
+        suffix: "tidak ada tugas",
+      });
+      expect(describeEmptyWeekRow(3, true)).toEqual({
+        kind: "filtered-out",
+        hiddenCount: 3,
+        suffix: "tidak ada tugas yang cocok (3 tersembunyi oleh filter)",
+      });
+
+      // M2: Timeline keeps milestones with 0 tasks AND keeps filtered-out milestones with hidden count
+      const basePlan = createWeddingPlanning("may");
+      const planWithEmptyMs = {
+        ...basePlan,
+        milestones: [
+          ...basePlan.milestones,
+          {
+            id: "M5",
+            name: "Bulan madu",
+            startDate: "2027-05-01",
+            endDate: "2027-05-22",
+            definitionOfDone: ["Tiket terpesan"],
+          },
+        ],
+      };
+
+      // Filtering to empty milestone M5 still keeps M5 visible (not hidden or marked allFilteredOut)
+      const onlyEmptyMs = buildTimelineMilestoneGroups(planWithEmptyMs, [], {
+        milestoneId: "M5",
+        showTasks: true,
+        hasFilters: true,
+      });
+      expect(onlyEmptyMs).toHaveLength(1);
+      expect(onlyEmptyMs[0].milestone.id).toBe("M5");
+      expect(onlyEmptyMs[0].totalTasks).toBe(0);
+      expect(onlyEmptyMs[0].allFilteredOut).toBe(false);
+      expect(onlyEmptyMs[0].hiddenTasksCount).toBe(0);
+
+      // Filtering tasks by status="done" when only 1 task in M1 is done keeps ALL 5 milestones visible
+      const doneTasks = [
+        { ...planWithEmptyMs.tasks[1], status: "done" as const }, // belongs to M1
+      ];
+      const allUnderFilter = buildTimelineMilestoneGroups(
+        planWithEmptyMs,
+        doneTasks,
+        { milestoneId: "", showTasks: true, hasFilters: true },
+      );
+      expect(allUnderFilter.map((g) => g.milestone.id)).toEqual([
+        "M1",
+        "M2",
+        "M3",
+        "M4",
+        "M5",
+      ]);
+      // M1 has 1 matching task and 9 hidden
+      expect(allUnderFilter[0].visibleTasks).toHaveLength(1);
+      expect(allUnderFilter[0].hiddenTasksCount).toBe(9);
+      expect(allUnderFilter[0].allFilteredOut).toBe(false);
+      // M2 has 0 matching tasks out of 11 -> stays visible with allFilteredOut=true and hiddenTasksCount=11
+      expect(allUnderFilter[1].visibleTasks).toHaveLength(0);
+      expect(allUnderFilter[1].hiddenTasksCount).toBe(11);
+      expect(allUnderFilter[1].allFilteredOut).toBe(true);
+      // M5 has 0 total tasks -> stays visible, NOT dimmed as filtered-out
+      expect(allUnderFilter[4].allFilteredOut).toBe(false);
+
+      // L1: sanitizeTaskFilters & buildActiveFilterChips drop deleted milestoneId (no raw ID chip)
+      const staleFilters: PlanningTaskFilters = {
+        milestoneId: "deleted-ms-999",
+        assignee: "",
+        priority: "P0",
+        status: "",
+      };
+      const sanitized = sanitizeTaskFilters(basePlan, staleFilters);
+      expect(sanitized.milestoneId).toBe("");
+      expect(sanitized.priority).toBe("P0");
+      expect(buildActiveFilterChips(basePlan, staleFilters)).toEqual([
+        { key: "priority", label: "Prioritas", valueLabel: "Utama" },
+      ]);
+      // Filtering with sanitized filters does NOT wipe out all tasks
+      expect(filterPlanningTasks(basePlan, sanitized).length).toBeGreaterThan(0);
     });
   });
 });

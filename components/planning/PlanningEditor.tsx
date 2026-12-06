@@ -46,6 +46,7 @@ export function PlanningEditor({
   onToggleMilestoneOpen,
   focusedMilestone,
   initialAddMilestone = false,
+  onAddMilestoneHandled,
 }: {
   plan: PlanningData;
   today: string;
@@ -59,6 +60,7 @@ export function PlanningEditor({
   onToggleMilestoneOpen?: (milestoneId: string, open: boolean) => void;
   focusedMilestone?: { id: string; seq: number } | null;
   initialAddMilestone?: boolean;
+  onAddMilestoneHandled?: () => void;
 }) {
   const formId = useId();
   const [editingMilestone, setEditingMilestone] =
@@ -118,6 +120,7 @@ export function PlanningEditor({
       pendingCriteriaFocusRef.current = null;
       setEditingMilestone(null);
       setCriteriaRows([]);
+      onAddMilestoneHandled?.();
     }
   };
   function addTask(milestone: PlanningMilestone) {
@@ -172,6 +175,7 @@ export function PlanningEditor({
       }
       setEditingMilestone(null);
       setCriteriaRows([]);
+      onAddMilestoneHandled?.();
     } else {
       setError(result.message);
     }
@@ -528,7 +532,7 @@ export function PlanningEditor({
             <fieldset className="planning-form-group" data-form-group="rentang">
               <legend>
                 Rentang{" "}
-                <small>Boleh tumpang tindih dengan milestone lain.</small>
+                <small>Boleh berlangsung bersamaan dengan milestone lain.</small>
               </legend>
               <div className="planning-form-two">
                 <PlanningDateField

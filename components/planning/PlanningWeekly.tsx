@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   addDays,
   compareTasksByDue,
+  describeEmptyWeekRow,
   findJumpTargetWeek,
   groupWeeksByMonth,
   isTaskLate,
@@ -77,15 +78,13 @@ export function PlanningWeekly({
     });
     const heading = el.querySelector<HTMLElement>("h4");
     heading?.focus({ preventScroll: true });
-    if (!target.exact) {
-      setJumpNotice(
-        target.reason === "before"
-          ? `Hari ini sebelum jadwal rencana. Menampilkan Minggu ${target.week.number}.`
-          : `Hari ini melewati jadwal rencana. Menampilkan Minggu ${target.week.number}.`,
-      );
-    } else {
-      setJumpNotice(`Berpindah ke Minggu ${target.week.number} (Minggu ini).`);
-    }
+    const nextMessage = !target.exact
+      ? target.reason === "before"
+        ? `Hari ini sebelum jadwal rencana. Menampilkan Minggu ${target.week.number}.`
+        : `Hari ini melewati jadwal rencana. Menampilkan Minggu ${target.week.number}.`
+      : `Berpindah ke Minggu ${target.week.number} (Minggu ini).`;
+    setJumpNotice("");
+    window.requestAnimationFrame(() => setJumpNotice(nextMessage));
   }
 
   return (
@@ -180,20 +179,31 @@ export function PlanningWeekly({
                   addDays(week.startDate, 6) >= today;
 
                 if (filtered.length === 0) {
+                  const emptyInfo = describeEmptyWeekRow(
+                    week.tasks.length,
+                    hasFilters,
+                  );
+                  const isFilteredOut = emptyInfo.kind === "filtered-out";
                   return (
                     <section
                       key={week.startDate}
                       id={`planning-week-${week.number}`}
-                      className={`planning-week-row is-empty${isCurrent ? " is-now" : ""}`}
+                      className={`planning-week-row is-empty${isFilteredOut ? " is-filtered-out" : ""}${isCurrent ? " is-now" : ""}`}
                       data-week-number={week.number}
-                      data-week-empty="true"
+                      data-week-empty={isFilteredOut ? undefined : "true"}
+                      data-week-filtered-out={
+                        isFilteredOut ? "true" : undefined
+                      }
+                      data-week-hidden-count={
+                        isFilteredOut ? emptyInfo.hiddenCount : undefined
+                      }
                       data-week-current={isCurrent ? "true" : undefined}
                     >
                       <div className="planning-week-head">
                         <h4 tabIndex={-1}>
                           Minggu {week.number} ·{" "}
-                          {formatDateRange(week.startDate, week.endDate)} ·
-                          tidak ada tugas
+                          {formatDateRange(week.startDate, week.endDate)} ·{" "}
+                          {emptyInfo.suffix}
                           {isCurrent && (
                             <span className="planning-now-tag">Minggu ini</span>
                           )}
@@ -203,6 +213,9 @@ export function PlanningWeekly({
                   );
                 }
 
+                const hiddenInWeek = hasFilters
+                  ? Math.max(0, week.tasks.length - filtered.length)
+                  : 0;
                 return (
                   <section
                     key={week.startDate}
@@ -224,6 +237,7 @@ export function PlanningWeekly({
                       </h4>
                       <span className="planning-week-cnt">
                         {p.done}/{p.total} selesai
+                        {hiddenInWeek > 0 && ` · ${hiddenInWeek} tersembunyi`}
                       </span>
                     </div>
                     <div className="planning-surface-card planning-week-tasks-card">

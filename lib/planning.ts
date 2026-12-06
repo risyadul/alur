@@ -1789,6 +1789,30 @@ export function groupWeeksByMonth(weeks: WeeklyBucket[]): MonthlyWeekGroup[] {
   return groups;
 }
 
+export interface EmptyWeekDescription {
+  kind: "empty" | "filtered-out";
+  hiddenCount: number;
+  suffix: string;
+}
+
+export function describeEmptyWeekRow(
+  totalInWeek: number,
+  hasFilters: boolean,
+): EmptyWeekDescription {
+  if (hasFilters && totalInWeek > 0) {
+    return {
+      kind: "filtered-out",
+      hiddenCount: totalInWeek,
+      suffix: `tidak ada tugas yang cocok (${totalInWeek} tersembunyi oleh filter)`,
+    };
+  }
+  return {
+    kind: "empty",
+    hiddenCount: 0,
+    suffix: "tidak ada tugas",
+  };
+}
+
 export interface JumpTargetWeekResult {
   week: WeeklyBucket;
   exact: boolean;
@@ -1878,47 +1902,113 @@ export interface ActiveFilterChip {
   valueLabel: string;
 }
 
+export function sanitizeTaskFilters(
+  plan: PlanningData,
+  filters: PlanningTaskFilters,
+): PlanningTaskFilters {
+  if (
+    filters.milestoneId &&
+    !plan.milestones.some((m) => m.id === filters.milestoneId)
+  ) {
+    return { ...filters, milestoneId: "" };
+  }
+  return filters;
+}
+
 export function buildActiveFilterChips(
   plan: PlanningData,
   filters: PlanningTaskFilters,
 ): ActiveFilterChip[] {
+  const safeFilters = sanitizeTaskFilters(plan, filters);
   const chips: ActiveFilterChip[] = [];
-  if (filters.milestoneId) {
-    const idx = plan.milestones.findIndex((m) => m.id === filters.milestoneId);
+  if (safeFilters.milestoneId) {
+    const idx = plan.milestones.findIndex(
+      (m) => m.id === safeFilters.milestoneId,
+    );
     const milestone = idx >= 0 ? plan.milestones[idx] : undefined;
-    chips.push({
-      key: "milestoneId",
-      label: "Milestone",
-      valueLabel: milestone
-        ? `${String(idx + 1).padStart(2, "0")} ${milestone.name}`
-        : filters.milestoneId,
-    });
+    if (milestone) {
+      chips.push({
+        key: "milestoneId",
+        label: "Milestone",
+        valueLabel: `${String(idx + 1).padStart(2, "0")} ${milestone.name}`,
+      });
+    }
   }
-  if (filters.assignee) {
+  if (safeFilters.assignee) {
     chips.push({
       key: "assignee",
       label: "Penanggung jawab",
       valueLabel:
-        filters.assignee === UNASSIGNED_FILTER
+        safeFilters.assignee === UNASSIGNED_FILTER
           ? "Tanpa penanggung jawab"
-          : filters.assignee,
+          : safeFilters.assignee,
     });
   }
-  if (filters.status) {
+  if (safeFilters.status) {
     chips.push({
       key: "status",
       label: "Status",
-      valueLabel: TASK_FILTER_STATUS_LABELS[filters.status],
+      valueLabel: TASK_FILTER_STATUS_LABELS[safeFilters.status],
     });
   }
-  if (filters.priority) {
+  if (safeFilters.priority) {
     chips.push({
       key: "priority",
       label: "Prioritas",
-      valueLabel: TASK_PRIORITY_LABELS[filters.priority],
+      valueLabel: TASK_PRIORITY_LABELS[safeFilters.priority],
     });
   }
   return chips;
+}
+
+export interface TimelineMilestoneGroup {
+  milestone: PlanningMilestone;
+  planIndex: number;
+  totalTasks: number;
+  visibleTasks: PlanningTask[];
+  hiddenTasksCount: number;
+  allFilteredOut: boolean;
+}
+
+/**
+ * Keep milestones visible under filters (never hide empty or filtered-out milestones):
+ * - When a specific milestone filter is active, show that milestone even if it has 0 tasks.
+ * - When other task filters are active, keep every milestone visible and report how many
+ *   of its tasks are hidden by the filter so Timeline never hides workstreams silently.
+ */
+export function buildTimelineMilestoneGroups(
+  plan: PlanningData,
+  filteredTasks: PlanningTask[],
+  options: { milestoneId: string; showTasks: boolean; hasFilters: boolean },
+): TimelineMilestoneGroup[] {
+  return plan.milestones
+    .map((milestone, planIndex) => ({ milestone, planIndex }))
+    .filter(
+      ({ milestone }) =>
+        !options.milestoneId || milestone.id === options.milestoneId,
+    )
+    .map(({ milestone, planIndex }) => {
+      const allInMilestone = plan.tasks.filter((t) =>
+        t.milestoneIds.includes(milestone.id),
+      );
+      const matched = filteredTasks
+        .filter((t) => t.milestoneIds.includes(milestone.id))
+        .sort(compareTasksByDue);
+      const hiddenTasksCount = Math.max(
+        0,
+        allInMilestone.length - matched.length,
+      );
+      const allFilteredOut =
+        options.hasFilters && allInMilestone.length > 0 && matched.length === 0;
+      return {
+        milestone,
+        planIndex,
+        totalTasks: allInMilestone.length,
+        visibleTasks: options.showTasks ? matched : [],
+        hiddenTasksCount,
+        allFilteredOut,
+      };
+    });
 }
 
 export type TimelineScale = "month" | "week";

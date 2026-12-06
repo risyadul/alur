@@ -28,6 +28,7 @@ import {
   preparePlanningSave,
   resolveRetryPlan,
   resolveSavePillState,
+  sanitizeTaskFilters,
   SAVE_CONNECTION_ERROR_MESSAGE,
   saveFooterStatus,
   subscribeTodayDate,
@@ -190,8 +191,11 @@ export function PlanningView({
     }, 3000);
   }
 
-  function setTab(next: PlanningTab, { focusTab = false } = {}) {
-    setInitialAddMilestone(false);
+  function setTab(
+    next: PlanningTab,
+    { focusTab = false, addMilestone = false } = {},
+  ) {
+    setInitialAddMilestone(addMilestone);
     setActiveTab(next);
     setMenuOpen(false);
     setScenarioNotice("");
@@ -274,9 +278,12 @@ export function PlanningView({
   });
   const [initialAddMilestone, setInitialAddMilestone] = useState(false);
 
+  const handleAddMilestoneDone = useCallback(() => {
+    setInitialAddMilestone(false);
+  }, []);
+
   function startAddingMilestone() {
-    setInitialAddMilestone(true);
-    setActiveTab("susun");
+    setTab("susun", { addMilestone: true });
   }
 
   useEffect(() => {
@@ -384,16 +391,20 @@ export function PlanningView({
     storageStatus,
   });
   const footerSave = saveFooterStatus({ pillState: savePillState, isRealtime });
+  const effectiveFilters = useMemo(
+    () => sanitizeTaskFilters(plan, filters),
+    [plan, filters],
+  );
   const assignees = useMemo(() => extractAssigneeNames(plan), [plan]);
   const tasks = useMemo(
-    () => filterPlanningTasks(plan, filters),
-    [plan, filters],
+    () => filterPlanningTasks(plan, effectiveFilters),
+    [plan, effectiveFilters],
   );
   const activeFilterChips = useMemo(
-    () => buildActiveFilterChips(plan, filters),
-    [plan, filters],
+    () => buildActiveFilterChips(plan, effectiveFilters),
+    [plan, effectiveFilters],
   );
-  const hasFilters = hasActiveTaskFilters(filters);
+  const hasFilters = hasActiveTaskFilters(effectiveFilters);
   const clearFilters = () => setFilters(EMPTY_TASK_FILTERS);
   const clearSingleFilter = (key: keyof PlanningTaskFilters) =>
     setFilters((prev) => ({ ...prev, [key]: "" }));
@@ -1031,6 +1042,7 @@ export function PlanningView({
             }
             focusedMilestone={focusedMilestone}
             initialAddMilestone={initialAddMilestone}
+            onAddMilestoneHandled={handleAddMilestoneDone}
           />
         )}
         {(tab === "timeline" || tab === "mingguan") && (
@@ -1059,7 +1071,7 @@ export function PlanningView({
                 <div className="planning-filter-fields">
                   <PlanningField label="Milestone">
                     <PlanningSelect
-                      value={filters.milestoneId}
+                      value={effectiveFilters.milestoneId}
                       onChange={(e) =>
                         setFilters((prev) => ({
                           ...prev,
@@ -1077,7 +1089,7 @@ export function PlanningView({
                   </PlanningField>
                   <PlanningField label="Penanggung jawab">
                     <PlanningSelect
-                      value={filters.assignee}
+                      value={effectiveFilters.assignee}
                       onChange={(e) =>
                         setFilters((prev) => ({
                           ...prev,
@@ -1091,11 +1103,11 @@ export function PlanningView({
                           {name}
                         </option>
                       ))}
-                      {filters.assignee &&
-                        filters.assignee !== UNASSIGNED_FILTER &&
-                        !assignees.includes(filters.assignee) && (
-                          <option value={filters.assignee}>
-                            {filters.assignee}
+                      {effectiveFilters.assignee &&
+                        effectiveFilters.assignee !== UNASSIGNED_FILTER &&
+                        !assignees.includes(effectiveFilters.assignee) && (
+                          <option value={effectiveFilters.assignee}>
+                            {effectiveFilters.assignee}
                           </option>
                         )}
                       <option value={UNASSIGNED_FILTER}>
@@ -1105,7 +1117,7 @@ export function PlanningView({
                   </PlanningField>
                   <PlanningField label="Status">
                     <PlanningSelect
-                      value={filters.status}
+                      value={effectiveFilters.status}
                       onChange={(e) =>
                         setFilters((prev) => ({
                           ...prev,
@@ -1125,7 +1137,7 @@ export function PlanningView({
                   </PlanningField>
                   <PlanningField label="Prioritas">
                     <PlanningSelect
-                      value={filters.priority}
+                      value={effectiveFilters.priority}
                       onChange={(e) =>
                         setFilters((prev) => ({
                           ...prev,
@@ -1184,7 +1196,8 @@ export function PlanningView({
                 plan={plan}
                 tasks={tasks}
                 today={today}
-                milestoneId={filters.milestoneId}
+                busy={busy}
+                milestoneId={effectiveFilters.milestoneId}
                 hasFilters={hasFilters}
                 onSelectMilestone={setSelectedId}
                 onEditTask={openTaskEditor}

@@ -1937,6 +1937,10 @@
   font-size: 13px;
   line-height: 18px;
 }
+.planning-week-row.is-filtered-out h4 {
+  color: var(--color-muted);
+  font-style: normal;
+}
 .planning-overdue {
   border: 1px solid var(--color-amber-border);
   background: var(--color-surface);
@@ -2039,6 +2043,21 @@
   line-height: 16px;
   color: var(--color-muted);
 }
+.planning-timeline-filter-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px dashed var(--planning-control);
+  background: var(--color-surface);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--color-muted);
+}
 .planning-timeline-swipe-cue.is-scrollable {
   display: block !important;
 }
@@ -2089,6 +2108,20 @@
 .planning-timeline-row--milestone,
 .planning-timeline-label--milestone {
   background: #f8f6f0;
+}
+.planning-timeline-row--milestone.is-filtered-out .planning-timeline-bar {
+  opacity: 0.45;
+}
+.planning-timeline-row--milestone.is-filtered-out .planning-ms-name,
+.planning-timeline-row--milestone.is-filtered-out .planning-ms-num {
+  color: var(--color-muted);
+}
+.planning-timeline-filter-note {
+  display: block;
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--color-muted);
 }
 .planning-timeline-label--milestone:hover {
   background: var(--planning-hover);
