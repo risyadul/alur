@@ -995,7 +995,7 @@ export function PlanningView({
                   showPercent: true,
                   emptyTitle: "Belum ada milestone",
                   emptyBody:
-                    "Tambahkan milestone pertama di Susun agar petanya tergambar di sini.",
+                    "Peta menampilkan milestone sebagai simpul dan tugas di bawahnya di atas kanvas yang bisa digeser. Tambahkan milestone pertama di Susun.",
                   emptyCta: "Buka Susun",
                   hint: "Ketuk milestone untuk detail · ikon di pojok simpul untuk melipat · geser peta · cubit/gulir zoom",
                 }}

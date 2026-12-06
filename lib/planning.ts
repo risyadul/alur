@@ -209,7 +209,7 @@ export function compareTasksByDue(a: PlanningTask, b: PlanningTask): number {
 }
 
 export const CYCLE_DEPENDENCY_ERROR =
-  "Dependensi melingkar tidak diperbolehkan.";
+  "Ketergantungan melingkar tidak diperbolehkan.";
 
 /** Shared by local persistence, editor, and Convex: reject invalid graphs atomically. */
 export function validatePlanning(plan: PlanningData): string | null {
@@ -262,7 +262,7 @@ export function validatePlanning(plan: PlanningData): string | null {
     )
       return "Setiap tugas harus terkait milestone yang tersedia.";
     if (t.dependencies.some((id) => !tasks.has(id)))
-      return "Dependensi mengacu ke tugas yang tidak tersedia.";
+      return "Ketergantungan mengacu ke tugas yang tidak tersedia.";
     if (
       t.scenarioDates &&
       Object.values(t.scenarioDates).some(

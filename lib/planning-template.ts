@@ -122,7 +122,7 @@ const MILESTONES = [
 ] as const;
 
 const SHARED_TASKS = [
-  ["Sepakati target sementara", "M2", "Tracker persiapan dan target sementara"],
+  ["Sepakati target sementara", "M2", "Catatan persiapan dan target sementara"],
   ["Koordinasikan pertemuan keluarga", "M1", "Jadwal pertemuan keluarga"],
   ["Mulai Buku Mahkota Pengantin", "M1", "Catatan bacaan dan bahan diskusi"],
   ["Riset tempat dan anggaran", "M2", "Daftar tempat dan estimasi awal"],
@@ -162,7 +162,7 @@ const SHARED_TASKS = [
 
 // Later weeks are proposed follow-ups derived from milestone scopes; never appointments.
 const FOLLOWUP_TASKS = [
-  ["M1", "Tinjau kesiapan keluarga", "Keputusan gate kesiapan keluarga", 1],
+  ["M1", "Tinjau kesiapan keluarga", "Keputusan kesiapan keluarga", 1],
   [
     "M2",
     "Sepakati tanggal bersama keluarga",
@@ -184,7 +184,7 @@ const FOLLOWUP_TASKS = [
   [
     "M2",
     "Tinjau persiapan acara dan administrasi",
-    "Hasil review persiapan acara",
+    "Hasil peninjauan persiapan acara",
     1,
   ],
   [
@@ -214,7 +214,7 @@ const FOLLOWUP_TASKS = [
   [
     "M3",
     "Tinjau kesiapan pernikahan",
-    "Keputusan gate kesiapan pernikahan",
+    "Keputusan kesiapan pernikahan",
     1,
   ],
   [
@@ -235,7 +235,7 @@ const FOLLOWUP_TASKS = [
     "Daftar penanggung jawab, kontak, dan kontingensi",
     0.75,
   ],
-  ["M4", "Tinjau kesiapan operasional", "Keputusan gate operasional", 0.9],
+  ["M4", "Tinjau kesiapan operasional", "Keputusan kesiapan operasional", 0.9],
   ["M4", "Pelaksanaan akad dan walimah", "Pelaksanaan sesuai kesepakatan", 1],
 ] as const;
 

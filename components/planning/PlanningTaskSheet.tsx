@@ -299,7 +299,7 @@ function PlanningTaskSheetInner({
               {deleting ? (
                 <div>
                   <p className="t-body mb-3">
-                    Hapus tugas ini dan lepaskan referensi dependensinya?
+                    Hapus tugas ini dan lepaskan ketergantungannya?
                   </p>
                   <div className="flex justify-end gap-2">
                     <Button
