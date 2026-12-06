@@ -190,11 +190,6 @@ export function TaskRow({
             className={`planning-task-out-btn${outputExpanded ? " is-expanded" : ""}`}
             data-task-output
             aria-expanded={outputExpanded}
-            aria-label={
-              outputExpanded
-                ? `Ringkas hasil untuk ${task.title}`
-                : `Lihat hasil lengkap untuk ${task.title}`
-            }
             title={expectedOutput}
             onClick={() => setOutputExpanded((v) => !v)}
           >
@@ -207,11 +202,6 @@ export function TaskRow({
             className={`planning-task-out-btn${notesExpanded ? " is-expanded" : ""}`}
             data-task-notes
             aria-expanded={notesExpanded}
-            aria-label={
-              notesExpanded
-                ? `Ringkas catatan untuk ${task.title}`
-                : `Lihat catatan lengkap untuk ${task.title}`
-            }
             title={notes}
             onClick={() => setNotesExpanded((v) => !v)}
           >

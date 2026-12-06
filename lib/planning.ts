@@ -789,7 +789,7 @@ export function mergeEditedTask(
 
   const strictEq = <T,>(a: T, b: T) => a === b;
   mergeField("title", strictEq);
-  mergeField("milestoneIds", sameOrderedList);
+  mergeField("milestoneIds", sameStringSet);
   mergeField("priority", strictEq);
   mergeField("status", strictEq);
   mergeField("startDate", strictEq);
@@ -840,6 +840,52 @@ export function mergeEditedTask(
     : withMerged;
 
   return { ok: true, plan: finalPlan };
+}
+
+/**
+ * Rebase a task form draft onto the latest stored task after a conflict:
+ * - Conflicting fields and remotely updated untouched fields take `latestTask`.
+ * - Non-conflicting fields edited by the user (where remote did not change that
+ *   field relative to `baseTask`) are preserved in the rebased draft.
+ */
+export function rebaseTaskDraft(
+  latestTask: PlanningTask,
+  baseTask: PlanningTask,
+  draftTask: PlanningTask,
+): PlanningTask {
+  const base = normalizeTaskForSave(baseTask);
+  const draft = normalizeTaskForSave(draftTask);
+  const latest = normalizeTaskForSave(latestTask);
+  const rebased: PlanningTask = { ...latestTask };
+
+  const applyNonConflicting = <K extends TaskMergeField>(
+    field: K,
+    equal: (a: PlanningTask[K], b: PlanningTask[K]) => boolean,
+  ) => {
+    const userChanged = !equal(base[field], draft[field]);
+    const remoteChanged = !equal(base[field], latest[field]);
+    if (userChanged && !remoteChanged) {
+      if (draft[field] === undefined) {
+        delete rebased[field];
+      } else {
+        rebased[field] = draft[field];
+      }
+    }
+  };
+
+  const strictEq = <T,>(a: T, b: T) => a === b;
+  applyNonConflicting("title", strictEq);
+  applyNonConflicting("milestoneIds", sameStringSet);
+  applyNonConflicting("priority", strictEq);
+  applyNonConflicting("status", strictEq);
+  applyNonConflicting("startDate", strictEq);
+  applyNonConflicting("dueDate", strictEq);
+  applyNonConflicting("dependencies", sameStringSet);
+  applyNonConflicting("assignee", strictEq);
+  applyNonConflicting("expectedOutput", strictEq);
+  applyNonConflicting("notes", strictEq);
+
+  return rebased;
 }
 export function setTaskStatus(
   plan: PlanningData,

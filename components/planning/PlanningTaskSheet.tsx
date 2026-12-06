@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { createId } from "@/lib/id";
 import {
   mergeEditedTask,
+  rebaseTaskDraft,
   removeTask,
   validatePlanning,
   type PlanningData,
@@ -81,6 +83,7 @@ function PlanningTaskSheetInner({
   const assigneeRef = useRef<HTMLInputElement>(null);
 
   const existing = plan.tasks.some((t) => t.id === draft.id);
+  const isDeletedRemotely = existedAtOpen && !existing;
 
   useEffect(() => {
     if (focusField !== "assignee") return;
@@ -114,14 +117,38 @@ function PlanningTaskSheetInner({
     if (!latest) {
       setHasConflict(false);
       setError(
-        "Tugas ini sudah dihapus di tempat lain. Tutup dialog untuk melihat data terbaru.",
+        "Tugas ini sudah dihapus di tempat lain. Kamu bisa menyimpannya sebagai tugas baru atau menutup dialog.",
       );
       return;
     }
+    const rebased = rebaseTaskDraft(latest, baseTask, draft);
     setBaseTask(latest);
-    setDraft(latest);
+    setDraft(rebased);
     setError("");
     setHasConflict(false);
+  }
+
+  async function saveAsNewTask() {
+    const freshTask: PlanningTask = {
+      ...draft,
+      id: createId(),
+    };
+    delete freshTask.completedAt;
+    const merged = mergeEditedTask(plan, freshTask, freshTask, false);
+    if (!merged.ok) {
+      setError(merged.message);
+      return;
+    }
+    const validation = validatePlanning(merged.plan);
+    if (validation) {
+      setError(validation);
+      return;
+    }
+    if (await onSave(merged.plan)) {
+      onClose();
+    } else {
+      setError("Perubahan belum tersimpan. Periksa koneksi dan coba lagi.");
+    }
   }
 
   async function save() {
@@ -156,71 +183,99 @@ function PlanningTaskSheetInner({
       onClose={() => {
         if (!busy) onClose();
       }}
-      title={existing ? "Ubah tugas" : "Tambah tugas"}
+      title={existedAtOpen ? "Ubah tugas" : "Tambah tugas"}
       isWide
       footer={
         <>
-          {error && (
-            <div role="alert" className="mb-3 flex flex-wrap items-center gap-2">
-              <p className="t-body flex-1 text-danger">{error}</p>
-              {hasConflict && existing && (
-                <Button
-                  variant="sekunder"
-                  disabled={busy}
-                  onClick={reloadLatestTask}
-                >
-                  Muat data terbaru
-                </Button>
-              )}
-            </div>
-          )}
-          {deleting ? (
-            <div>
-              <p className="t-body mb-3">
-                Hapus tugas ini dan lepaskan referensi dependensinya?
+          {isDeletedRemotely ? (
+            <>
+              <p role="alert" className="t-body mb-3 text-danger">
+                {error ||
+                  "Tugas ini sudah dihapus di tempat lain. Kamu bisa menyimpannya sebagai tugas baru atau menutup dialog."}
               </p>
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-wrap justify-end gap-2">
                 <Button
                   variant="sekunder"
                   disabled={busy}
-                  onClick={() => setDeleting(false)}
+                  onClick={() => {
+                    if (!busy) onClose();
+                  }}
                 >
-                  Kembali
+                  Tutup
                 </Button>
-                <Button
-                  variant="bahaya"
-                  disabled={busy}
-                  onClick={() => void deleteEdited()}
-                >
-                  Konfirmasi hapus
+                <Button disabled={busy} onClick={() => void saveAsNewTask()}>
+                  {busy ? "Menyimpan…" : "Simpan sebagai tugas baru"}
                 </Button>
               </div>
-            </div>
+            </>
           ) : (
-            <div className="flex justify-end gap-2">
-              {existing && (
-                <Button
-                  variant="teks-bahaya"
-                  className="mr-auto"
-                  disabled={busy}
-                  onClick={() => setDeleting(true)}
+            <>
+              {error && (
+                <div
+                  role="alert"
+                  className="mb-3 flex flex-wrap items-center gap-2"
                 >
-                  Hapus
-                </Button>
+                  <p className="t-body flex-1 text-danger">{error}</p>
+                  {hasConflict && existing && (
+                    <Button
+                      variant="sekunder"
+                      disabled={busy}
+                      onClick={reloadLatestTask}
+                    >
+                      Muat data terbaru
+                    </Button>
+                  )}
+                </div>
               )}
-              <Button
-                variant="sekunder"
-                onClick={() => {
-                  if (!busy) onClose();
-                }}
-                disabled={busy}
-              >
-                Batal
-              </Button>
-              <Button disabled={busy} onClick={() => void save()}>
-                {busy ? "Menyimpan…" : "Simpan"}
-              </Button>
-            </div>
+              {deleting ? (
+                <div>
+                  <p className="t-body mb-3">
+                    Hapus tugas ini dan lepaskan referensi dependensinya?
+                  </p>
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      variant="sekunder"
+                      disabled={busy}
+                      onClick={() => setDeleting(false)}
+                    >
+                      Kembali
+                    </Button>
+                    <Button
+                      variant="bahaya"
+                      disabled={busy}
+                      onClick={() => void deleteEdited()}
+                    >
+                      Konfirmasi hapus
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex justify-end gap-2">
+                  {existing && (
+                    <Button
+                      variant="teks-bahaya"
+                      className="mr-auto"
+                      disabled={busy}
+                      onClick={() => setDeleting(true)}
+                    >
+                      Hapus
+                    </Button>
+                  )}
+                  <Button
+                    variant="sekunder"
+                    onClick={() => {
+                      if (!busy) onClose();
+                    }}
+                    disabled={busy}
+                  >
+                    Batal
+                  </Button>
+                  <Button disabled={busy} onClick={() => void save()}>
+                    {busy ? "Menyimpan…" : "Simpan"}
+                  </Button>
+                </div>
+              )}
+            </>
           )}
         </>
       }
