@@ -1,4 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createId } from "@/lib/id";
 import {
   extractAssigneeNames,
@@ -132,6 +139,10 @@ function PlanningTaskSheetInner({
   function taskField(patch: Partial<PlanningTask>) {
     setDraft((prev) => ({ ...prev, ...patch }));
   }
+
+  const handleChangeDependencies = useCallback((dependencies: string[]) => {
+    setDraft((prev) => ({ ...prev, dependencies }));
+  }, []);
 
   function toggleMilestone(milestoneId: string) {
     setDraft((prev) => {
@@ -573,9 +584,7 @@ function PlanningTaskSheetInner({
               draft={draft}
               today={today}
               disabled={busy}
-              onChangeDependencies={(dependencies) =>
-                taskField({ dependencies })
-              }
+              onChangeDependencies={handleChangeDependencies}
             />
           </fieldset>
 

@@ -844,7 +844,23 @@ export function hasExistingDraftCycle(
 }
 
 export const EXISTING_DRAFT_CYCLE_WARNING =
-  "Ketergantungan yang dipilih saat ini membentuk siklus dengan pembaruan terbaru. Lepas salah satu tugas yang dipilih sebelum menyimpan.";
+  "Ketergantungan yang dipilih saat ini membentuk siklus dengan pembaruan terbaru. Tugas tidak bisa disimpan sebelum salah satu ketergantungan yang membentuk siklus dilepas.";
+
+export function isSameDependencyDraft(
+  a: PlanningTask,
+  b: PlanningTask,
+): boolean {
+  return (
+    a.id === b.id &&
+    a.title === b.title &&
+    a.priority === b.priority &&
+    a.status === b.status &&
+    a.startDate === b.startDate &&
+    a.dueDate === b.dueDate &&
+    sameOrderedList(a.milestoneIds, b.milestoneIds) &&
+    sameOrderedList(a.dependencies, b.dependencies)
+  );
+}
 
 /**
  * Check whether adding `candidateId` as a dependency of `draft` would introduce
@@ -856,6 +872,7 @@ export function dependencyCycleReason(
   plan: PlanningData,
   draft: PlanningTask,
   candidateId: string,
+  options?: { skipExistingCycleCheck?: boolean },
 ): string | null {
   if (candidateId === draft.id) {
     return "Tugas tidak bisa menunggu dirinya sendiri.";
@@ -863,7 +880,7 @@ export function dependencyCycleReason(
   const candidate = plan.tasks.find((t) => t.id === candidateId);
   if (!candidate) return null;
 
-  if (hasExistingDraftCycle(plan, draft)) {
+  if (!options?.skipExistingCycleCheck && hasExistingDraftCycle(plan, draft)) {
     return null;
   }
 
@@ -1006,7 +1023,9 @@ export function buildDependencyGroups(
       const cycleReason =
         selected || draftAlreadyCyclic
           ? null
-          : dependencyCycleReason(plan, draft, task.id);
+          : dependencyCycleReason(plan, draft, task.id, {
+              skipExistingCycleCheck: true,
+            });
       const dueText =
         task.dueDate.slice(0, 4) === refYear
           ? formatShortDate(task.dueDate)

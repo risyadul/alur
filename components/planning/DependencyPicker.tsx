@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useId,
   useMemo,
@@ -8,6 +9,7 @@ import {
 } from "react";
 import {
   buildDependencyGroups,
+  isSameDependencyDraft,
   type PlanningData,
   type PlanningTask,
 } from "@/lib/planning";
@@ -29,7 +31,7 @@ type Props = {
  * - Shows due date, status, and assignee per candidate
  * - Disables candidates that would create a cycle with an inline Indonesian reason
  */
-export function DependencyPicker({
+function DependencyPickerInner({
   plan,
   draft,
   today,
@@ -383,3 +385,18 @@ export function DependencyPicker({
     </div>
   );
 }
+
+export function areDependencyPickerPropsEqual(prev: Props, next: Props): boolean {
+  return (
+    prev.plan === next.plan &&
+    prev.today === next.today &&
+    prev.disabled === next.disabled &&
+    prev.onChangeDependencies === next.onChangeDependencies &&
+    isSameDependencyDraft(prev.draft, next.draft)
+  );
+}
+
+export const DependencyPicker = memo(
+  DependencyPickerInner,
+  areDependencyPickerPropsEqual,
+);
