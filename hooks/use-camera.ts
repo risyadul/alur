@@ -39,6 +39,9 @@ const ANIM_MS = 260;
  */
 const READABLE_SCALE = 0.6;
 const START_MARGIN = 20;
+/** Ruang aman agar kontrol melayang ("Lipat semua" / "Ekspor PNG") tidak menutup simpul pertama. */
+const TOP_SAFE_INSET = 76;
+const BOTTOM_SAFE_INSET = 64;
 
 const clampScale = (s: number): number =>
   Math.min(MAP.MAX_SCALE, Math.max(MAP.MIN_SCALE, s));
@@ -137,14 +140,18 @@ export function useCamera(
       const w = vp.clientWidth;
       const h = vp.clientHeight;
       if (w <= 0 || h <= 0) return;
+      const topInset = Math.max(MAP.PAD, TOP_SAFE_INSET);
+      const bottomInset = Math.max(MAP.PAD, BOTTOM_SAFE_INSET);
+      const availW = Math.max(1, w - MAP.PAD * 2);
+      const availH = Math.max(1, h - topInset - bottomInset);
       const scale = clampScale(
-        Math.min((w - MAP.PAD * 2) / content.width, (h - MAP.PAD * 2) / content.height),
+        Math.min(availW / content.width, availH / content.height),
       );
       animateTo(
         {
           scale,
           x: (w - content.width * scale) / 2,
-          y: (h - content.height * scale) / 2,
+          y: topInset + (availH - content.height * scale) / 2,
         },
         immediate,
       );
@@ -166,9 +173,14 @@ export function useCamera(
       const h = vp.clientHeight;
       if (w <= 0 || h <= 0) return;
 
+      const topInset = Math.max(MAP.PAD, TOP_SAFE_INSET);
+      const bottomInset = Math.max(MAP.PAD, BOTTOM_SAFE_INSET);
+      const availW = Math.max(1, w - MAP.PAD * 2);
+      const availH = Math.max(1, h - topInset - bottomInset);
+
       const fitScale = Math.min(
-        (w - MAP.PAD * 2) / content.width,
-        (h - MAP.PAD * 2) / content.height,
+        availW / content.width,
+        availH / content.height,
       );
 
       if (fitScale >= READABLE_SCALE) {
@@ -181,7 +193,7 @@ export function useCamera(
         {
           scale,
           x: START_MARGIN,
-          y: Math.max(START_MARGIN, (h - content.height * scale) / 2),
+          y: Math.max(topInset, topInset + (availH - content.height * scale) / 2),
         },
         true,
       );

@@ -204,4 +204,109 @@ test.describe("Planning localStorage harness", () => {
     await expect(page.getByText(/Cek ulang stempel.*ditambahkan/i)).toBeVisible();
     await expect(approveBtn).toBeDisabled();
   });
+
+  test("Peta in Planning decouples tap/collapse, prevents Lipat semua overlap, aligns trunks, and removes Standard copy", async ({
+    page,
+  }) => {
+    for (const vp of [
+      { width: 390, height: 844 },
+      { width: 1440, height: 900 },
+    ]) {
+      await page.setViewportSize(vp);
+      await clearLocalAlur(page);
+
+      // Empty plan Peta must not show Standard copy ("tahap", "isi", "Susun")
+      await page.getByRole("button", { name: "Buat alur" }).first().click();
+      const blankDialog = page.getByRole("dialog");
+      await blankDialog.locator("select").nth(0).selectOption("planning");
+      await blankDialog.getByLabel("Nama alur").fill("Kosong Peta");
+      await blankDialog
+        .getByLabel("Tanggal target (wajib)", { exact: true })
+        .fill("2027-06-15");
+      await blankDialog.getByRole("button", { name: "Buat alur" }).click();
+      await page.locator("details.planning-options > summary").click();
+      await page.getByRole("button", { name: "Peta", exact: true }).click();
+      await expect(page.getByText("Belum ada milestone")).toBeVisible();
+      await expect(page.getByText(/\btahap\b/i)).toHaveCount(0);
+
+      // Create wedding plan and inspect Peta
+      await page.getByRole("button", { name: "Kembali ke semua alur" }).click();
+      await page.getByRole("button", { name: "Buat alur" }).first().click();
+      const wedDialog = page.getByRole("dialog");
+      await wedDialog.locator("select").nth(0).selectOption("planning");
+      await wedDialog.locator("select").nth(1).selectOption("wedding");
+      await wedDialog.getByRole("button", { name: "22 Mei 2027" }).click();
+      await wedDialog.getByRole("button", { name: /Buat/ }).click();
+      await expect(
+        page.getByRole("heading", { name: "Menuju Pernikahan" }),
+      ).toBeVisible();
+
+      await page.locator("details.planning-options > summary").click();
+      await page.getByRole("button", { name: "Peta", exact: true }).click();
+      const lipatBtn = page.getByRole("button", { name: "Lipat semua" });
+      await expect(lipatBtn).toBeVisible();
+      await page.waitForTimeout(350);
+
+      // No Standard-flow copy ("tahap", "isi") in Planning Peta
+      const petaText = await page.locator("#planning-main").innerText();
+      expect(petaText).not.toMatch(/\b\d+\s+isi\b/i);
+      expect(petaText).not.toMatch(/\btahap\b/i);
+
+      // Progress shown as node sub-line ("0/10 tugas · 0%")
+      await expect(page.getByText(/0\/10 tugas · 0%/)).toBeVisible();
+
+      // Lipat semua must NOT overlap Milestone 1
+      const m1Node = page.locator('[data-measure-key="s:M1"]');
+      const lipatBox = await lipatBtn.boundingBox();
+      const m1Box = await m1Node.boundingBox();
+      expect(lipatBox).not.toBeNull();
+      expect(m1Box).not.toBeNull();
+      const overlaps =
+        lipatBox!.x < m1Box!.x + m1Box!.width &&
+        lipatBox!.x + lipatBox!.width > m1Box!.x &&
+        lipatBox!.y < m1Box!.y + m1Box!.height &&
+        lipatBox!.y + lipatBox!.height > m1Box!.y;
+      expect(overlaps).toBe(false);
+
+      // Trunk line y1 matches measured stage offsetHeight (no detachment)
+      const alignment = await page.evaluate(() => {
+        const node = document.querySelector<HTMLElement>(
+          '[data-measure-key="s:M1"]',
+        );
+        const lines = Array.from(
+          document.querySelectorAll<SVGLineElement>(".map-viewport svg line"),
+        );
+        const trunk = lines.find(
+          (l) => l.getAttribute("x1") === l.getAttribute("x2"),
+        );
+        return {
+          offsetHeight: node?.offsetHeight ?? 0,
+          trunkY1: Number(trunk?.getAttribute("y1") ?? -1),
+        };
+      });
+      expect(alignment.offsetHeight).toBeGreaterThanOrEqual(58);
+      expect(alignment.trunkY1).toBe(alignment.offsetHeight);
+
+      // Tapping milestone opens detail ONLY without collapsing node
+      const collapseBtn = page.getByRole("button", {
+        name: "Lipat tugas: Persiapan awal",
+      });
+      await expect(collapseBtn).toHaveAttribute("aria-expanded", "true");
+      await page
+        .getByRole("button", { name: /Persiapan awal/ })
+        .first()
+        .click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await page.getByRole("button", { name: "Tutup dialog" }).click();
+      await expect(page.getByRole("dialog")).toBeHidden();
+      await expect(collapseBtn).toHaveAttribute("aria-expanded", "true");
+
+      // Tapping small collapse icon collapses WITHOUT opening detail
+      await collapseBtn.click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: "Buka tugas: Persiapan awal" }),
+      ).toHaveAttribute("aria-expanded", "false");
+    }
+  });
 });

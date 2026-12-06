@@ -387,8 +387,8 @@ export function PlanningView({
         {tab === "peta" && (
           <>
             <p className="planning-map-hint">
-              Ketuk milestone untuk detail. Jadwal paralel dapat dilihat di
-              Jadwal.
+              Ketuk milestone untuk detail. Ikon di pojok simpul melipat tugas.
+              Jadwal paralel dapat dilihat di Jadwal.
             </p>
             <ErrorBoundary
               fallback={
@@ -405,6 +405,15 @@ export function PlanningView({
                 sequential={false}
                 onSelectStage={setSelectedId}
                 onGoToSusun={() => setTab("susun")}
+                labels={{
+                  itemUnit: "tugas",
+                  showPercent: true,
+                  emptyTitle: "Belum ada milestone",
+                  emptyBody:
+                    "Tambahkan milestone pertama di Rencana agar petanya tergambar di sini.",
+                  emptyCta: "Buka Rencana",
+                  hint: "Ketuk milestone untuk detail · ikon di pojok simpul untuk melipat · geser peta · cubit/gulir zoom",
+                }}
               />
             </ErrorBoundary>
           </>

@@ -464,7 +464,7 @@ export function weeklyPlan(plan: PlanningData) {
 export function planningStages(plan: PlanningData): Stage[] {
   return plan.milestones.map((m) => ({
     id: m.id,
-    name: `${m.name} · ${milestoneProgress(plan, m.id).percent}%`,
+    name: m.name,
     items: plan.tasks
       .filter((t) => t.milestoneIds.includes(m.id))
       .map((t) => ({
@@ -475,7 +475,7 @@ export function planningStages(plan: PlanningData): Stage[] {
           formatDate(t.dueDate),
           t.assignee,
           t.expectedOutput,
-          blockedBy(plan, t).length ? "Menunggu dependensi" : "",
+          blockedBy(plan, t).length ? "Menunggu tugas lain" : "",
         ]
           .filter(Boolean)
           .join(" · "),

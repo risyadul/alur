@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { computeMapLayout, MAP, stageKey } from "../lib/map-layout";
 import {
   addDays,
   blockedBy,
@@ -324,6 +325,25 @@ describe("planning schedules and progress", () => {
       ),
     };
     expect(reconcileMilestoneApprovals(approved, manualUnapprove).resets).toEqual([]);
+  });
+  it("computes Peta trunkTop from measured stage node height and avoids Standard-flow copy in planningStages", () => {
+    const plan = createWeddingPlanningForDate("2027-05-22", "2026-12-06");
+    const stages = planningStages(plan);
+    expect(stages[0].name).toBe("Persiapan awal");
+    expect(stages[0].name).not.toContain("%");
+    expect(
+      stages.flatMap((s) => s.items).some((i) => i.desc.includes("dependensi")),
+    ).toBe(false);
+    expect(
+      stages
+        .flatMap((s) => s.items)
+        .some((i) => i.desc.includes("Menunggu tugas lain")),
+    ).toBe(true);
+
+    const layout = computeMapLayout(stages, { [stageKey("M1")]: 79 });
+    expect(layout.stages[0].trunkTop).toBe(79);
+    expect(layout.stages[0].rows[0].itemY).toBeGreaterThanOrEqual(79 + MAP.ITOP);
+    expect(layout.stages[1].trunkTop).toBe(MAP.SH);
   });
 });
 

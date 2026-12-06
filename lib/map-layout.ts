@@ -34,6 +34,7 @@ export const MAP = {
 /** Tinggi node hasil pengukuran DOM, dikunci per id — PRD §7.2. */
 export type HeightMap = Readonly<Record<string, number>>;
 
+export const stageKey = (stageId: string): string => `s:${stageId}`;
 export const itemKey = (itemId: string): string => `i:${itemId}`;
 export const descKey = (itemId: string): string => `d:${itemId}`;
 
@@ -54,6 +55,7 @@ export interface StageLayout {
   stageId: string;
   index: number;
   x: number;
+  stageH: number;
   trunkX: number;
   itemX: number;
   descX: number;
@@ -81,7 +83,9 @@ export interface MapLayout {
 export function computeMapLayout(
   stages: readonly Stage[],
   heights: HeightMap,
+  options?: { stageWidth?: number },
 ): MapLayout {
+  const stageW = options?.stageWidth ?? MAP.SW;
   // COLW adaptif: rapatkan bila alur ini tidak punya deskripsi sama sekali (PRD §7.1).
   const anyDesc = stages.some((s) => s.items.some((i) => hasDescription(i.desc)));
   const colw = anyDesc ? MAP.COLW_DESC : MAP.COLW_PLAIN;
@@ -91,11 +95,12 @@ export function computeMapLayout(
 
   const laid: StageLayout[] = stages.map((stage, index) => {
     const x = index * colw;
+    const stageH = heights[stageKey(stage.id)] ?? MAP.SH;
     const trunkX = x + MAP.TRUNK_X;
     const itemX = trunkX + MAP.TRUNK;
     const descX = itemX + MAP.ITW + MAP.GAP2;
 
-    let rowTop = MAP.SH + MAP.ITOP;
+    let rowTop = stageH + MAP.ITOP;
 
     const rows: RowLayout[] = stage.items.map((item) => {
       const itemH = heights[itemKey(item.id)] ?? MAP.ITH;
@@ -120,19 +125,20 @@ export function computeMapLayout(
     });
 
     const lastRow = rows.at(-1);
-    const bottom = lastRow ? rowTop - MAP.IGAP : MAP.SH;
+    const bottom = lastRow ? rowTop - MAP.IGAP : stageH;
     maxBottom = Math.max(maxBottom, bottom);
 
     return {
       stageId: stage.id,
       index,
       x,
+      stageH,
       trunkX,
       itemX,
       descX,
-      trunkTop: MAP.SH,
+      trunkTop: stageH,
       // Batang berhenti di pusat baris terakhir, bukan di bawahnya (PRD §7.3).
-      trunkBottom: lastRow ? lastRow.centerY : MAP.SH,
+      trunkBottom: lastRow ? lastRow.centerY : stageH,
       rows,
     };
   });
@@ -144,9 +150,9 @@ export function computeMapLayout(
   return {
     stages: laid,
     colw,
-    width: (lastStage?.x ?? 0) + Math.max(MAP.SW, columnWidth),
+    width: (lastStage?.x ?? 0) + Math.max(stageW, columnWidth),
     height: maxBottom,
-    columnWidth: Math.max(MAP.SW, columnWidth),
+    columnWidth: Math.max(stageW, columnWidth),
   };
 }
 

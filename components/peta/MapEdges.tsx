@@ -53,9 +53,9 @@ export function MapEdges({ layout, collapsedIds, sequential = true }: Props) {
             <line
               key={`flow-${stage.stageId}`}
               x1={stage.x + MAP.SW}
-              y1={MAP.SH / 2}
+              y1={stage.stageH / 2}
               x2={layout.stages[i + 1].x - 7}
-              y2={MAP.SH / 2}
+              y2={layout.stages[i + 1].stageH / 2}
               stroke={color.flow}
               strokeWidth={1.5}
               strokeLinecap="round"
