@@ -81,4 +81,51 @@ test.describe("Planning localStorage harness", () => {
     // Must not start with overdue tasks
     await expect(page.getByText(/Terlambat/)).toHaveCount(0);
   });
+
+  test("scenario preview lists every changed milestone & task with deltas and warns about hand-edited milestone dates", async ({
+    page,
+  }) => {
+    await clearLocalAlur(page);
+    await page.getByRole("button", { name: "Buat alur" }).first().click();
+    const createDialog = page.getByRole("dialog");
+    await createDialog.locator("select").nth(0).selectOption("planning");
+    await createDialog.locator("select").nth(1).selectOption("wedding");
+    await createDialog.getByRole("button", { name: "22 Mei 2027" }).click();
+    await createDialog.getByRole("button", { name: /Buat/ }).click();
+    await expect(
+      page.getByRole("heading", { name: "Menuju Pernikahan" }),
+    ).toBeVisible();
+
+    // Hand-edit Milestone 1 end date
+    await page.getByRole("button", { name: "Ubah milestone" }).first().click();
+    const msDialog = page.getByRole("dialog");
+    await msDialog.getByLabel("Selesai", { exact: true }).fill("2027-01-25");
+    await msDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(msDialog).toBeHidden();
+
+    // Open scenario preview for Maret
+    await page.locator("details.planning-options > summary").click();
+    await page.getByRole("button", { name: "Skenario Maret" }).click();
+    const previewDialog = page.getByRole("dialog");
+    await expect(
+      previewDialog.getByRole("heading", { name: "Tinjau perubahan jadwal" }),
+    ).toBeVisible();
+
+    // Warns explicitly about hand-edited milestone
+    await expect(
+      previewDialog.getByText(/Tanggal milestone yang kamu ubah manual akan diganti/i),
+    ).toBeVisible();
+    await expect(previewDialog.getByText(/Persiapan awal/).first()).toBeVisible();
+
+    // Lists changed milestones and tasks directly (not hidden) with deltas
+    await expect(previewDialog.getByText(/−56 hari/).first()).toBeVisible();
+    await expect(
+      previewDialog.getByText("Pelaksanaan akad dan walimah"),
+    ).toBeVisible();
+
+    // Applying replaces dates and closes preview
+    await previewDialog.getByRole("button", { name: /Terapkan/ }).click();
+    await expect(previewDialog).toBeHidden();
+    await expect(page.getByText("Target 27 Mar 2027")).toBeVisible();
+  });
 });

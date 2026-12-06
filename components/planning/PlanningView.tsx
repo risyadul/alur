@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import type { PlanningFlow } from "@/lib/types";
 import type { StorageStatus } from "@/lib/storage";
 import {
+  addDays,
   blockedBy,
   formatDate,
   isCalendarDate,
@@ -9,11 +10,21 @@ import {
   milestoneStatus,
   planningStages,
   progress,
+  todayDate,
   validatePlanning,
   type PlanningData,
-  type ScenarioId,
 } from "@/lib/planning";
-import { proposeScenario, SCENARIOS } from "@/lib/planning-template";
+import {
+  computeScheduleDiff,
+  formatDayDelta,
+  proposeWeddingSchedule,
+  SCENARIOS,
+  scenarioIdForTargetDate,
+  TEMPLATE_MIN_DAYS,
+  TEMPLATE_MIN_WEEKS,
+  WEDDING_QUICK_DATES,
+  weddingScheduleFeasibility,
+} from "@/lib/planning-template";
 import { Button } from "@/components/ui/Button";
 import { Sheet } from "@/components/ui/Sheet";
 import { ArrowLeft, ChevronDown, Check, Pencil } from "@/components/ui/icons";
@@ -24,7 +35,12 @@ import { PlanningDateField } from "./PlanningDateField";
 import { PlanningOverview } from "./PlanningOverview";
 import { PlanningTimeline } from "./PlanningTimeline";
 import { PlanningWeekly } from "./PlanningWeekly";
-import { PlanningField, PlanningSelect, ProgressBar } from "./PlanningFields";
+import {
+  formatDateRange,
+  PlanningField,
+  PlanningSelect,
+  ProgressBar,
+} from "./PlanningFields";
 import "./planning.css";
 
 type Tab = "dashboard" | "susun" | "peta" | "timeline" | "mingguan";
@@ -63,11 +79,14 @@ export function PlanningView({
   const [milestoneFilter, setMilestoneFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const [scenario, setScenario] = useState<ScenarioId | null>(null);
+  const [previewTargetDate, setPreviewTargetDate] = useState<string | null>(
+    null,
+  );
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const [error, setError] = useState("");
+  const [modalError, setModalError] = useState("");
   const [targetDraft, setTargetDraft] = useState(plan.targetDate);
   const [isEditingTarget, setIsEditingTarget] = useState(false);
   const stats = progress(plan.tasks);
@@ -79,27 +98,48 @@ export function PlanningView({
   );
   const stages = useMemo(() => planningStages(plan), [plan]);
   const selected = plan.milestones.find((m) => m.id === selectedId);
-  const proposal = scenario ? proposeScenario(plan, scenario) : null;
-  const changedTasks =
-    proposal?.tasks.filter((t) => {
-      const old = plan.tasks.find((v) => v.id === t.id)!;
-      return old.dueDate !== t.dueDate || old.startDate !== t.startDate;
-    }) || [];
-  async function save(next: PlanningData): Promise<boolean> {
+  const proposal = useMemo(
+    () =>
+      previewTargetDate
+        ? proposeWeddingSchedule(plan, previewTargetDate)
+        : null,
+    [plan, previewTargetDate],
+  );
+  const scheduleDiff = useMemo(
+    () => (proposal ? computeScheduleDiff(plan, proposal) : null),
+    [plan, proposal],
+  );
+  const targetFeasibility = useMemo(
+    () =>
+      plan.templateId === "wedding"
+        ? weddingScheduleFeasibility(targetDraft)
+        : null,
+    [plan.templateId, targetDraft],
+  );
+  const previewFeasibility = useMemo(
+    () =>
+      previewTargetDate ? weddingScheduleFeasibility(previewTargetDate) : null,
+    [previewTargetDate],
+  );
+  async function save(
+    next: PlanningData,
+    { inModal = false }: { inModal?: boolean } = {},
+  ): Promise<boolean> {
     if (saving.current) return false;
+    const setErr = inModal ? setModalError : setError;
     const validation = validatePlanning(next);
     if (validation) {
-      setError(validation);
+      setErr(validation);
       return false;
     }
     saving.current = true;
     setBusy(true);
-    setError("");
+    setErr("");
     try {
       await onSave(next);
       return true;
     } catch {
-      setError(
+      setErr(
         "Perubahan belum tersimpan. Periksa koneksi dan coba simpan lagi.",
       );
       return false;
@@ -109,9 +149,14 @@ export function PlanningView({
     }
   }
   async function saveTargetDate() {
-    const next = { ...plan, targetDate: targetDraft };
-    delete next.scenarioId;
-    if (await save(next)) {
+    const next: PlanningData = { ...plan, targetDate: targetDraft };
+    const matched =
+      plan.templateId === "wedding"
+        ? scenarioIdForTargetDate(targetDraft)
+        : undefined;
+    if (matched) next.scenarioId = matched;
+    else delete next.scenarioId;
+    if (await save(next, { inModal: true })) {
       setTargetDraft(next.targetDate);
       setIsEditingTarget(false);
     }
@@ -119,6 +164,7 @@ export function PlanningView({
   function closeTargetEditor() {
     if (busy) return;
     setIsEditingTarget(false);
+    setModalError("");
     setTargetDraft(plan.targetDate);
   }
   let saveStatus = "Disimpan di perangkat ini";
@@ -206,12 +252,13 @@ export function PlanningView({
                       <button
                         key={s}
                         disabled={busy}
+                        aria-pressed={plan.targetDate === SCENARIOS[s].targetDate}
                         onClick={(event) => {
                           event.currentTarget
                             .closest("details")
                             ?.removeAttribute("open");
-                          setError("");
-                          setScenario(s);
+                          setModalError("");
+                          setPreviewTargetDate(SCENARIOS[s].targetDate);
                         }}
                       >
                         Skenario {s === "march" ? "Maret" : "Mei"}
@@ -269,7 +316,7 @@ export function PlanningView({
             disabled={busy}
             onClick={() => {
               setTargetDraft(plan.targetDate);
-              setError("");
+              setModalError("");
               setIsEditingTarget(true);
             }}
           >
@@ -452,15 +499,19 @@ export function PlanningView({
       <Sheet
         isOpen={isEditingTarget}
         onClose={closeTargetEditor}
-        title="Tentukan target rencana"
+        title={
+          plan.templateId === "wedding"
+            ? "Ubah tanggal pernikahan"
+            : "Tentukan target rencana"
+        }
         footer={
           <>
-            {error && (
+            {modalError && (
               <p role="alert" className="t-body mb-3 text-danger">
-                {error}
+                {modalError}
               </p>
             )}
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
               <Button
                 variant="sekunder"
                 disabled={busy}
@@ -468,6 +519,23 @@ export function PlanningView({
               >
                 Batal
               </Button>
+              {plan.templateId === "wedding" && (
+                <Button
+                  variant="sekunder"
+                  disabled={
+                    busy ||
+                    !isCalendarDate(targetDraft) ||
+                    targetFeasibility?.level === "err"
+                  }
+                  onClick={() => {
+                    setIsEditingTarget(false);
+                    setModalError("");
+                    setPreviewTargetDate(targetDraft);
+                  }}
+                >
+                  Tinjau perubahan jadwal
+                </Button>
+              )}
               <Button
                 className="flex-1"
                 disabled={
@@ -483,126 +551,328 @@ export function PlanningView({
           </>
         }
       >
+        {plan.templateId === "wedding" && (
+          <div className="flex flex-col gap-2">
+            <span className="t-label text-ink">Pilihan cepat</span>
+            <div
+              role="group"
+              aria-label="Pilihan cepat tanggal pernikahan"
+              className="flex flex-wrap gap-2"
+            >
+              {WEDDING_QUICK_DATES.map((quick) => {
+                const active = targetDraft === quick.date;
+                return (
+                  <button
+                    key={quick.date}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setTargetDraft(quick.date)}
+                    className={`t-body-sm inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3 py-2 font-medium transition-colors ${
+                      active
+                        ? "border-green bg-green-soft text-green-deep"
+                        : "border-[#8b857b] bg-surface text-ink hover:bg-paper"
+                    }`}
+                  >
+                    {active && <Check width={14} height={14} />}
+                    {quick.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <PlanningDateField
           label="Tanggal target"
           value={targetDraft}
           onChange={setTargetDraft}
         />
+        {plan.templateId === "wedding" &&
+          targetFeasibility &&
+          isCalendarDate(targetDraft) && (
+            <div
+              role="status"
+              className={`t-body-sm rounded-lg px-3.5 py-3 ${
+                targetFeasibility.level === "err"
+                  ? "border border-dashed border-[#8b857b] bg-line-2 text-ink"
+                  : targetFeasibility.level === "warn"
+                    ? "border-l-2 border-amber-rule bg-amber-soft text-amber-ink"
+                    : "bg-green-soft text-green-deep"
+              }`}
+            >
+              {targetFeasibility.level === "err" ? (
+                <>
+                  <strong className="font-semibold">
+                    Tanggal terlalu dekat.
+                  </strong>{" "}
+                  Untuk menghitung ulang jadwal template, pilih minimal 2 minggu
+                  dari hari ini (
+                  {formatDate(addDays(todayDate(), TEMPLATE_MIN_DAYS))} atau
+                  sesudahnya).
+                </>
+              ) : targetFeasibility.level === "warn" ? (
+                <>
+                  <strong className="font-semibold">
+                    Terlalu sedikit minggu: hanya {targetFeasibility.weeks}{" "}
+                    minggu sampai {formatDate(targetDraft)}.
+                  </strong>{" "}
+                  Template butuh sekitar {TEMPLATE_MIN_WEEKS} minggu.
+                </>
+              ) : (
+                <>
+                  <strong className="font-semibold">
+                    {targetFeasibility.weeks} minggu tersedia.
+                  </strong>{" "}
+                  Pilih “Tinjau perubahan jadwal” untuk melihat setiap perubahan
+                  sebelum diterapkan.
+                </>
+              )}
+            </div>
+          )}
         <p className="t-body text-muted">
-          Mengubah target tidak menggeser tanggal milestone atau tugas.
+          Mengubah target saja tidak menggeser tanggal milestone atau tugas.
         </p>
       </Sheet>
       <Sheet
-        isOpen={scenario !== null}
+        isOpen={previewTargetDate !== null}
         onClose={() => {
-          if (!busy) setScenario(null);
+          if (!busy) {
+            setPreviewTargetDate(null);
+            setModalError("");
+          }
         }}
         title="Tinjau perubahan jadwal"
         isWide
         footer={
           proposal && (
-            <div className="flex gap-3">
-              <Button
-                variant="sekunder"
-                disabled={busy}
-                onClick={() => setScenario(null)}
-              >
-                Batal
-              </Button>
-              <Button
-                className="flex-1"
-                disabled={busy}
-                onClick={async () => {
-                  if (await save(proposal)) {
-                    setTargetDraft(proposal.targetDate);
-                    setScenario(null);
-                  }
-                }}
-              >
-                {busy ? "Menyimpan…" : "Terapkan skenario"}
-              </Button>
-            </div>
+            <>
+              {modalError && (
+                <p role="alert" className="t-body mb-3 text-danger">
+                  {modalError}
+                </p>
+              )}
+              <div className="flex gap-3">
+                <Button
+                  variant="sekunder"
+                  disabled={busy}
+                  onClick={() => {
+                    setPreviewTargetDate(null);
+                    setModalError("");
+                  }}
+                >
+                  Batal
+                </Button>
+                <Button
+                  className="flex-1"
+                  disabled={busy || previewFeasibility?.level === "err"}
+                  onClick={async () => {
+                    if (await save(proposal, { inModal: true })) {
+                      setTargetDraft(proposal.targetDate);
+                      setPreviewTargetDate(null);
+                    }
+                  }}
+                >
+                  {busy ? "Menyimpan…" : "Terapkan jadwal"}
+                </Button>
+              </div>
+            </>
           )
         }
       >
-        {proposal && (
+        {proposal && scheduleDiff && previewTargetDate && (
           <>
-            <div className="planning-scenario-comparison">
-              <div>
-                <span>Saat ini</span>
-                <strong>{formatDate(plan.targetDate)}</strong>
-              </div>
-              <div>
-                <span>Usulan target</span>
-                <strong>{SCENARIOS[scenario!].label}</strong>
-              </div>
-            </div>
-            <p className="t-body text-muted">
-              {changedTasks.length} jadwal tugas berubah. Status selesai, PIC,
-              dan catatan tetap tersimpan. Tugas tambahan tanpa jadwal skenario
-              tidak bergeser.
+            <p className="t-body-sm text-muted">
+              Usulan jadwal untuk target{" "}
+              <strong className="text-ink">
+                {formatDate(proposal.targetDate)}
+              </strong>{" "}
+              ({formatDayDelta(scheduleDiff.targetDeltaDays)}). Tugas selesai,
+              penanggung jawab, catatan, dan ketergantungan tetap tersimpan.
+              Tugas buatanmu sendiri tidak bergeser.
             </p>
-            <div className="planning-schedule-changes">
-              {proposal.milestones.map((m) => {
-                const old = plan.milestones.find((v) => v.id === m.id)!;
-                return (
-                  <div key={m.id}>
-                    <h3>{m.name}</h3>
-                    <dl>
-                      <div>
-                        <dt>Saat ini</dt>
-                        <dd>
-                          {formatDate(old.startDate)} sampai{" "}
-                          {formatDate(old.endDate)}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt>Usulan</dt>
-                        <dd>
-                          {formatDate(m.startDate)} sampai{" "}
-                          {formatDate(m.endDate)}
-                        </dd>
-                      </div>
-                    </dl>
-                  </div>
-                );
-              })}
-            </div>
-            <details className="planning-disclosure">
-              <summary>
-                Rincian {changedTasks.length} perubahan tugas
-                <ChevronDown width={16} height={16} />
-              </summary>
-              <ul className="planning-date-changes">
-                {changedTasks.map((t) => {
-                  const old = plan.tasks.find((v) => v.id === t.id)!;
-                  return (
-                    <li key={t.id}>
-                      <strong>{t.title}</strong>
-                      <span>
-                        Saat ini:{" "}
-                        {old.startDate
-                          ? `${formatDate(old.startDate)} sampai `
-                          : ""}
-                        {formatDate(old.dueDate)}
-                      </span>
-                      <span>
-                        Usulan:{" "}
-                        {t.startDate
-                          ? `${formatDate(t.startDate)} sampai `
-                          : ""}
-                        {formatDate(t.dueDate)}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </details>
-            {error && (
-              <p role="alert" className="planning-error">
-                {error}
-              </p>
+            {previewFeasibility && previewFeasibility.level !== "ok" && (
+              <div
+                role="status"
+                className={`t-body-sm rounded-lg px-3.5 py-3 ${
+                  previewFeasibility.level === "err"
+                    ? "border border-dashed border-[#8b857b] bg-line-2 text-ink"
+                    : previewFeasibility.level === "warn"
+                      ? "border-l-2 border-amber-rule bg-amber-soft text-amber-ink"
+                      : "bg-green-soft text-green-deep"
+                }`}
+              >
+                {previewFeasibility.level === "err" ? (
+                  <>
+                    <strong className="font-semibold">
+                      Tanggal terlalu dekat.
+                    </strong>{" "}
+                    Pilih tanggal minimal 2 minggu dari hari ini.
+                  </>
+                ) : previewFeasibility.level === "warn" ? (
+                  <>
+                    <strong className="font-semibold">
+                      Terlalu sedikit minggu: hanya {previewFeasibility.weeks}{" "}
+                      minggu sampai {formatDate(proposal.targetDate)}.
+                    </strong>{" "}
+                    Template butuh sekitar {TEMPLATE_MIN_WEEKS} minggu, sehingga
+                    semua rentang dipadatkan.
+                  </>
+                ) : (
+                  <>
+                    <strong className="font-semibold">
+                      {previewFeasibility.weeks} minggu tersedia.
+                    </strong>{" "}
+                    Rentang milestone dipadatkan mulai dari hari ini.
+                  </>
+                )}
+              </div>
             )}
+            {scheduleDiff.handEditedMilestones.length > 0 && (
+              <div
+                role="status"
+                className="t-body-sm rounded-lg border-l-2 border-amber-rule bg-amber-soft px-3.5 py-3 text-amber-ink"
+              >
+                <strong className="font-semibold">
+                  Tanggal milestone yang kamu ubah manual akan diganti:
+                </strong>{" "}
+                {scheduleDiff.handEditedMilestones
+                  .map((m) => {
+                    const idx =
+                      plan.milestones.findIndex((x) => x.id === m.id) + 1;
+                    return `${String(idx).padStart(2, "0")} ${m.name} (${formatDateRange(m.startDate, m.endDate)})`;
+                  })
+                  .join(", ")}
+                .
+              </div>
+            )}
+            <div className="planning-diff-wrap">
+              <table className="planning-diff-table">
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th>Saat ini</th>
+                    <th>Usulan</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      <strong>Tanggal pernikahan</strong>
+                      <span className="planning-diff-delta">
+                        {formatDayDelta(scheduleDiff.targetDeltaDays)}
+                      </span>
+                    </td>
+                    <td>{formatDate(plan.targetDate)}</td>
+                    <td className="planning-diff-new">
+                      {formatDate(proposal.targetDate)}
+                    </td>
+                  </tr>
+                  {scheduleDiff.milestoneChanges.map((change, idx) => (
+                    <tr key={change.after.id}>
+                      <td>
+                        <span className="planning-diff-num">
+                          {String(idx + 1).padStart(2, "0")}
+                        </span>
+                        <strong>{change.after.name}</strong>
+                        <span className="planning-diff-delta">
+                          {change.changed
+                            ? change.startDeltaDays === change.endDeltaDays
+                              ? formatDayDelta(change.endDeltaDays)
+                              : `mulai ${formatDayDelta(change.startDeltaDays)}, selesai ${formatDayDelta(change.endDeltaDays)}`
+                            : "tetap"}
+                          {change.handEdited && change.changed && (
+                            <span className="planning-diff-manual">
+                              {" "}
+                              · diubah manual
+                            </span>
+                          )}
+                        </span>
+                      </td>
+                      <td>
+                        {formatDateRange(
+                          change.before.startDate,
+                          change.before.endDate,
+                        )}
+                      </td>
+                      <td className="planning-diff-new">
+                        {formatDateRange(
+                          change.after.startDate,
+                          change.after.endDate,
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div>
+              <h3 className="t-seksi mb-2">
+                Tugas yang bergeser ({scheduleDiff.taskChanges.length})
+              </h3>
+              {scheduleDiff.taskChanges.length > 0 ? (
+                <div className="planning-diff-wrap">
+                  <table className="planning-diff-table">
+                    <thead>
+                      <tr>
+                        <th>Tugas</th>
+                        <th>Saat ini</th>
+                        <th>Usulan</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {plan.milestones.map((m, idx) => {
+                        const rows = scheduleDiff.taskChanges.filter(
+                          (c) => c.after.milestoneIds[0] === m.id,
+                        );
+                        if (!rows.length) return null;
+                        return [
+                          <tr key={`hdr-${m.id}`} className="planning-diff-group">
+                            <th colSpan={3}>
+                              <span className="planning-diff-num">
+                                {String(idx + 1).padStart(2, "0")}
+                              </span>
+                              {m.name}
+                            </th>
+                          </tr>,
+                          ...rows.map((c) => (
+                            <tr key={c.after.id}>
+                              <td>
+                                <span>{c.after.title}</span>
+                                <span className="planning-diff-delta">
+                                  {c.startDeltaDays !== null &&
+                                  c.startDeltaDays !== c.dueDeltaDays
+                                    ? `mulai ${formatDayDelta(c.startDeltaDays)}, tenggat ${formatDayDelta(c.dueDeltaDays)}`
+                                    : formatDayDelta(c.dueDeltaDays)}
+                                </span>
+                              </td>
+                              <td>
+                                {c.before.startDate
+                                  ? formatDateRange(
+                                      c.before.startDate,
+                                      c.before.dueDate,
+                                    )
+                                  : formatDate(c.before.dueDate)}
+                              </td>
+                              <td className="planning-diff-new">
+                                {c.after.startDate
+                                  ? formatDateRange(
+                                      c.after.startDate,
+                                      c.after.dueDate,
+                                    )
+                                  : formatDate(c.after.dueDate)}
+                              </td>
+                            </tr>
+                          )),
+                        ];
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="t-body-sm text-muted">
+                  Tidak ada tugas yang bergeser.
+                </p>
+              )}
+            </div>
           </>
         )}
       </Sheet>

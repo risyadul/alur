@@ -535,3 +535,213 @@ export function proposeScenario(
     }),
   };
 }
+
+/**
+ * Propose a recalculated wedding schedule for any chosen target date.
+ * Preserves legacy `scenarioDates` behavior for existing plans when previewing
+ * March/May, and computes backwards from `targetDate` for relative plans or
+ * custom dates. Completed tasks keep their dates on relative recalculations.
+ */
+export function proposeWeddingSchedule(
+  plan: PlanningData,
+  targetDate: string,
+  anchorDate: string = todayDate(),
+): PlanningData {
+  if (plan.templateId !== "wedding" || !isCalendarDate(targetDate)) return plan;
+  const matchedScenario = scenarioIdForTargetDate(targetDate);
+  const hasLegacyScenarioDates = plan.tasks.some((t) => Boolean(t.scenarioDates));
+  if (hasLegacyScenarioDates && matchedScenario) {
+    return proposeScenario(plan, matchedScenario, anchorDate);
+  }
+
+  const base = getWeddingTemplateBase();
+  const { mapDate } = createScheduleMapper(targetDate, anchorDate);
+  const baseMilestones = new Map(base.milestones.map((m) => [m.key, m]));
+  const baseTasks = new Map(base.tasks.map((t) => [t.id, t]));
+
+  const next: PlanningData = {
+    ...plan,
+    targetDate,
+    milestones: plan.milestones.map((m) => {
+      const bm = m.templateKey ? baseMilestones.get(m.templateKey) : undefined;
+      if (!bm) return m;
+      return {
+        ...m,
+        startDate: mapDate(bm.startDate),
+        endDate: mapDate(bm.endDate),
+      };
+    }),
+    tasks: plan.tasks.map((task) => {
+      if (task.status === "done") return task;
+      const bt = baseTasks.get(task.id);
+      if (!bt) return task;
+      return {
+        ...task,
+        startDate: mapDate(bt.startDate),
+        dueDate: mapDate(bt.dueDate),
+      };
+    }),
+  };
+  if (matchedScenario) {
+    next.scenarioId = matchedScenario;
+  } else {
+    delete next.scenarioId;
+  }
+  return next;
+}
+
+function inferRelativeAnchor(plan: PlanningData): string {
+  const counts = new Map<string, number>();
+  const bump = (d?: string) => {
+    if (!d || !isCalendarDate(d)) return;
+    counts.set(d, (counts.get(d) ?? 0) + 1);
+  };
+  for (const id of ["shared-1", "shared-2", "shared-3", "shared-4"]) {
+    const task = plan.tasks.find((t) => t.id === id);
+    bump(task?.startDate);
+  }
+  for (const key of ["M1", "M2"] as const) {
+    const m = plan.milestones.find((v) => v.templateKey === key);
+    bump(m?.startDate);
+  }
+  let bestDate: string | null = null;
+  let bestCount = 0;
+  for (const [date, count] of counts) {
+    if (count > bestCount) {
+      bestDate = date;
+      bestCount = count;
+    }
+  }
+  return bestDate ?? addDays(plan.targetDate, -TEMPLATE_SPAN_DAYS);
+}
+
+/**
+ * Detect template milestones whose current start/end dates differ from what the
+ * wedding template generates for the plan's current target date (works across
+ * reloads without needing any extra persisted schema field).
+ */
+export function detectHandEditedMilestones(
+  plan: PlanningData,
+): PlanningMilestone[] {
+  if (plan.templateId !== "wedding") return [];
+  const base = getWeddingTemplateBase();
+  const baseMilestones = new Map(base.milestones.map((m) => [m.key, m]));
+  const inferredAnchor = inferRelativeAnchor(plan);
+  const inferredMapper = createScheduleMapper(plan.targetDate, inferredAnchor);
+  const fullMapper = createScheduleMapper(
+    plan.targetDate,
+    addDays(plan.targetDate, -TEMPLATE_SPAN_DAYS),
+  );
+  const matchedScenario = scenarioIdForTargetDate(plan.targetDate);
+
+  return plan.milestones.filter((m) => {
+    if (!m.templateKey) return false;
+    const bm = baseMilestones.get(m.templateKey);
+    if (!bm) return false;
+    const idx = Number(m.templateKey.slice(1)) - 1;
+    if (matchedScenario) {
+      const [legStart, legEnd] = SCENARIOS[matchedScenario].ranges[idx];
+      if (m.startDate === legStart && m.endDate === legEnd) return false;
+    }
+    if (
+      m.startDate === inferredMapper.mapDate(bm.startDate) &&
+      m.endDate === inferredMapper.mapDate(bm.endDate)
+    ) {
+      return false;
+    }
+    if (
+      m.startDate === fullMapper.mapDate(bm.startDate) &&
+      m.endDate === fullMapper.mapDate(bm.endDate)
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
+export function formatDayDelta(days: number): string {
+  if (days === 0) return "tetap";
+  return days > 0 ? `+${days} hari` : `−${Math.abs(days)} hari`;
+}
+
+export interface MilestoneScheduleChange {
+  before: PlanningMilestone;
+  after: PlanningMilestone;
+  startDeltaDays: number;
+  endDeltaDays: number;
+  changed: boolean;
+  handEdited: boolean;
+}
+
+export interface TaskScheduleChange {
+  before: PlanningTask;
+  after: PlanningTask;
+  startDeltaDays: number | null;
+  dueDeltaDays: number;
+}
+
+export interface ScheduleDiff {
+  targetDeltaDays: number;
+  milestoneChanges: MilestoneScheduleChange[];
+  handEditedMilestones: PlanningMilestone[];
+  taskChanges: TaskScheduleChange[];
+}
+
+export function computeScheduleDiff(
+  plan: PlanningData,
+  proposal: PlanningData,
+  extraEditedMilestoneIds?: ReadonlySet<string>,
+): ScheduleDiff {
+  const detectedIds = new Set(detectHandEditedMilestones(plan).map((m) => m.id));
+  if (extraEditedMilestoneIds) {
+    for (const id of extraEditedMilestoneIds) detectedIds.add(id);
+  }
+
+  const milestoneChanges: MilestoneScheduleChange[] = proposal.milestones.map(
+    (after) => {
+      const before = plan.milestones.find((m) => m.id === after.id) ?? after;
+      const startDeltaDays =
+        dayNumber(after.startDate) - dayNumber(before.startDate);
+      const endDeltaDays = dayNumber(after.endDate) - dayNumber(before.endDate);
+      const changed = startDeltaDays !== 0 || endDeltaDays !== 0;
+      return {
+        before,
+        after,
+        startDeltaDays,
+        endDeltaDays,
+        changed,
+        handEdited: detectedIds.has(before.id),
+      };
+    },
+  );
+
+  const handEditedMilestones = milestoneChanges
+    .filter((m) => m.handEdited && m.changed)
+    .map((m) => m.before);
+
+  const taskChanges: TaskScheduleChange[] = [];
+  for (const after of proposal.tasks) {
+    const before = plan.tasks.find((t) => t.id === after.id);
+    if (!before) continue;
+    if (
+      before.dueDate === after.dueDate &&
+      before.startDate === after.startDate
+    ) {
+      continue;
+    }
+    const startDeltaDays =
+      before.startDate && after.startDate
+        ? dayNumber(after.startDate) - dayNumber(before.startDate)
+        : null;
+    const dueDeltaDays = dayNumber(after.dueDate) - dayNumber(before.dueDate);
+    taskChanges.push({ before, after, startDeltaDays, dueDeltaDays });
+  }
+
+  return {
+    targetDeltaDays:
+      dayNumber(proposal.targetDate) - dayNumber(plan.targetDate),
+    milestoneChanges,
+    handEditedMilestones,
+    taskChanges,
+  };
+}

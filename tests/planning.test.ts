@@ -15,9 +15,13 @@ import {
   weeklyPlan,
 } from "../lib/planning";
 import {
+  computeScheduleDiff,
   createWeddingPlanning,
   createWeddingPlanningForDate,
+  detectHandEditedMilestones,
+  formatDayDelta,
   proposeScenario,
+  proposeWeddingSchedule,
   WEDDING_QUICK_DATES,
   weddingScheduleFeasibility,
 } from "../lib/planning-template";
@@ -132,6 +136,51 @@ describe("planning schedules and progress", () => {
         .map((t) => t.id)
         .filter((id) => id.startsWith("followup-")),
     ).toHaveLength(15);
+  });
+  it("computes full schedule diffs with deltas and detects hand-edited milestone dates", () => {
+    const plan = createWeddingPlanningForDate("2027-05-22", "2026-12-06");
+    expect(detectHandEditedMilestones(plan)).toEqual([]);
+
+    // Edit M1 end date by hand
+    plan.milestones[0] = { ...plan.milestones[0], endDate: "2027-01-25" };
+    // Mark one task done so its date stays preserved on relative schedule change
+    const withDone = setTaskStatus(plan, "shared-1", "done");
+
+    expect(detectHandEditedMilestones(withDone).map((m) => m.id)).toEqual([
+      "M1",
+    ]);
+
+    const proposal = proposeWeddingSchedule(
+      withDone,
+      "2027-03-27",
+      "2026-12-06",
+    );
+    expect(proposal.targetDate).toBe("2027-03-27");
+    expect(proposal.tasks.find((t) => t.id === "shared-1")?.dueDate).toBe(
+      withDone.tasks.find((t) => t.id === "shared-1")?.dueDate,
+    );
+
+    const diff = computeScheduleDiff(withDone, proposal);
+    expect(diff.targetDeltaDays).toBe(-56);
+    expect(formatDayDelta(diff.targetDeltaDays)).toBe("−56 hari");
+    expect(formatDayDelta(14)).toBe("+14 hari");
+    expect(formatDayDelta(0)).toBe("tetap");
+    expect(diff.handEditedMilestones.map((m) => m.id)).toEqual(["M1"]);
+    expect(diff.milestoneChanges.filter((m) => m.changed).length).toBe(4);
+    expect(diff.taskChanges.length).toBeGreaterThan(0);
+    expect(
+      diff.taskChanges.every(
+        (c) =>
+          c.before.dueDate !== c.after.dueDate ||
+          c.before.startDate !== c.after.startDate,
+      ),
+    ).toBe(true);
+
+    // Legacy plan with scenarioDates also detects hand-edited milestones
+    const legacy = createWeddingPlanning("may");
+    expect(detectHandEditedMilestones(legacy)).toEqual([]);
+    legacy.milestones[2] = { ...legacy.milestones[2], startDate: "2027-01-10" };
+    expect(detectHandEditedMilestones(legacy).map((m) => m.id)).toEqual(["M3"]);
   });
   it("preserves work, IDs and custom tasks across scenario changes and round trips", () => {
     let plan = createWeddingPlanning("march");
