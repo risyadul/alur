@@ -177,6 +177,36 @@ export function mondayOf(date: string): string {
   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
   return addDays(date, -((weekday + 6) % 7));
 }
+export function monthStart(date: string): string {
+  return `${date.slice(0, 7)}-01`;
+}
+export function nextMonthStart(date: string): string {
+  const year = Number(date.slice(0, 4));
+  const month = Number(date.slice(5, 7));
+  return month === 12
+    ? `${year + 1}-01-01`
+    : `${year}-${String(month + 1).padStart(2, "0")}-01`;
+}
+export function formatMonthShort(date: string): string {
+  if (!isCalendarDate(date)) return "—";
+  return new Intl.DateTimeFormat("id-ID", {
+    month: "short",
+    timeZone: "UTC",
+  }).format(new Date(`${date}T00:00:00Z`));
+}
+export function formatMonthLongYear(date: string): string {
+  if (!isCalendarDate(date)) return "—";
+  return new Intl.DateTimeFormat("id-ID", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${date}T00:00:00Z`));
+}
+export function compareTasksByDue(a: PlanningTask, b: PlanningTask): number {
+  return (
+    a.dueDate.localeCompare(b.dueDate) || a.title.localeCompare(b.title, "id")
+  );
+}
 
 export const CYCLE_DEPENDENCY_ERROR =
   "Dependensi melingkar tidak diperbolehkan.";
@@ -1576,4 +1606,517 @@ export function planningStages(
         };
       }),
   }));
+}
+
+export interface ThisWeekSelection {
+  weekStart: string;
+  weekEnd: string;
+  weekNumber: number | null;
+  totalWeeks: number;
+  tasks: PlanningTask[];
+  doneCount: number;
+  overdue: PlanningTask[];
+}
+
+export function selectThisWeekAndOverdue(
+  plan: PlanningData,
+  referenceDate: string = todayDate(),
+): ThisWeekSelection {
+  const safeToday = isCalendarDate(referenceDate) ? referenceDate : todayDate();
+  const weekStart = mondayOf(safeToday);
+  const weekEnd = addDays(weekStart, 6);
+  const weeks = weeklyPlan(plan);
+  const currentWeek = weeks.find(
+    (w) => w.startDate <= safeToday && addDays(w.startDate, 6) >= safeToday,
+  );
+  const tasks = plan.tasks
+    .filter((t) => t.dueDate >= weekStart && t.dueDate <= weekEnd)
+    .sort(compareTasksByDue);
+  const doneCount = tasks.filter((t) => t.status === "done").length;
+  const overdue = plan.tasks
+    .filter((t) => isTaskLate(t, safeToday))
+    .sort(compareTasksByDue);
+  return {
+    weekStart,
+    weekEnd,
+    weekNumber: currentWeek?.number ?? null,
+    totalWeeks: weeks.length,
+    tasks,
+    doneCount,
+    overdue,
+  };
+}
+
+export interface AttentionWaitingItem {
+  task: PlanningTask;
+  blockers: PlanningTask[];
+}
+
+export interface AttentionReviewMilestone {
+  milestone: PlanningMilestone;
+  index: number;
+}
+
+export interface PlanningAttentionSummary {
+  waiting: AttentionWaitingItem[];
+  unassigned: PlanningTask[];
+  reviewMilestones: AttentionReviewMilestone[];
+}
+
+export function planningAttention(plan: PlanningData): PlanningAttentionSummary {
+  const waiting: AttentionWaitingItem[] = plan.tasks
+    .filter((t) => t.status !== "done")
+    .map((task) => ({ task, blockers: blockedBy(plan, task) }))
+    .filter((item) => item.blockers.length > 0)
+    .sort((a, b) => compareTasksByDue(a.task, b.task));
+
+  const unassigned = plan.tasks
+    .filter((t) => t.status !== "done" && !(t.assignee?.trim() ?? ""))
+    .sort(compareTasksByDue);
+
+  const reviewMilestones: AttentionReviewMilestone[] = plan.milestones
+    .map((milestone, index) => ({ milestone, index }))
+    .filter(({ milestone }) => milestoneStatusKey(plan, milestone) === "review");
+
+  return { waiting, unassigned, reviewMilestones };
+}
+
+export interface RoadmapMonthTick {
+  key: string;
+  date: string;
+  label: string;
+  leftPercent: number;
+}
+
+export interface RoadmapAxis {
+  startDate: string;
+  endExclusive: string;
+  totalDays: number;
+  months: RoadmapMonthTick[];
+  todayInRange: boolean;
+  todayPercent: number;
+  targetPercent: number;
+  barFor: (start: string, end: string) => {
+    leftPercent: number;
+    widthPercent: number;
+  };
+}
+
+export function computeRoadmapAxis(
+  plan: PlanningData,
+  referenceDate: string = todayDate(),
+): RoadmapAxis {
+  const safeToday = isCalendarDate(referenceDate) ? referenceDate : todayDate();
+  const dates = [
+    plan.targetDate,
+    ...plan.milestones.flatMap((m) => [m.startDate, m.endDate]),
+  ]
+    .filter(isCalendarDate)
+    .sort();
+  const first = dates[0] || safeToday;
+  const last = dates.at(-1) || plan.targetDate;
+  const startDate = monthStart(first);
+  const endExclusive = nextMonthStart(last);
+  const totalDays = Math.max(1, dayNumber(endExclusive) - dayNumber(startDate));
+  const percentOf = (date: string) =>
+    Math.max(
+      0,
+      Math.min(100, ((dayNumber(date) - dayNumber(startDate)) / totalDays) * 100),
+    );
+
+  const months: RoadmapMonthTick[] = [];
+  for (let d = startDate; d < endExclusive; d = nextMonthStart(d)) {
+    months.push({
+      key: d.slice(0, 7),
+      date: d,
+      label: formatMonthShort(d),
+      leftPercent: percentOf(d),
+    });
+  }
+
+  const todayInRange = safeToday >= startDate && safeToday < endExclusive;
+  const todayPercent = todayInRange ? percentOf(safeToday) : 0;
+  const targetPercent = isCalendarDate(plan.targetDate)
+    ? percentOf(addDays(plan.targetDate, 1))
+    : 100;
+
+  return {
+    startDate,
+    endExclusive,
+    totalDays,
+    months,
+    todayInRange,
+    todayPercent,
+    targetPercent,
+    barFor: (start, end) => {
+      const leftPercent = percentOf(start);
+      const rightPercent = percentOf(addDays(end, 1));
+      return {
+        leftPercent,
+        widthPercent: Math.max((1 / totalDays) * 100, rightPercent - leftPercent),
+      };
+    },
+  };
+}
+
+export type WeeklyBucket = ReturnType<typeof weeklyPlan>[number];
+
+export interface MonthlyWeekGroup {
+  monthKey: string;
+  label: string;
+  weeks: WeeklyBucket[];
+}
+
+export function groupWeeksByMonth(weeks: WeeklyBucket[]): MonthlyWeekGroup[] {
+  const groups: MonthlyWeekGroup[] = [];
+  for (const week of weeks) {
+    const monthKey = week.startDate.slice(0, 7);
+    const existing = groups.at(-1);
+    if (existing && existing.monthKey === monthKey) {
+      existing.weeks.push(week);
+    } else {
+      groups.push({
+        monthKey,
+        label: formatMonthLongYear(week.startDate),
+        weeks: [week],
+      });
+    }
+  }
+  return groups;
+}
+
+export interface JumpTargetWeekResult {
+  week: WeeklyBucket;
+  exact: boolean;
+  reason?: "before" | "after";
+}
+
+export function findJumpTargetWeek(
+  weeks: WeeklyBucket[],
+  referenceDate: string = todayDate(),
+): JumpTargetWeekResult | null {
+  if (!weeks.length) return null;
+  const safeToday = isCalendarDate(referenceDate) ? referenceDate : todayDate();
+  const exact = weeks.find(
+    (w) => w.startDate <= safeToday && addDays(w.startDate, 6) >= safeToday,
+  );
+  if (exact) return { week: exact, exact: true };
+  if (safeToday < weeks[0].startDate) {
+    return { week: weeks[0], exact: false, reason: "before" };
+  }
+  return { week: weeks[weeks.length - 1], exact: false, reason: "after" };
+}
+
+export const UNASSIGNED_FILTER = "__unassigned__";
+export type StatusFilterValue = "" | "open" | TaskStatus;
+
+export interface PlanningTaskFilters {
+  milestoneId: string;
+  assignee: string;
+  priority: "" | Priority;
+  status: StatusFilterValue;
+}
+
+export const EMPTY_TASK_FILTERS: PlanningTaskFilters = {
+  milestoneId: "",
+  assignee: "",
+  priority: "",
+  status: "",
+};
+
+export const TASK_FILTER_STATUS_LABELS: Record<
+  Exclude<StatusFilterValue, "">,
+  string
+> = {
+  open: "Belum selesai",
+  todo: TASK_STATUS_LABELS.todo,
+  in_progress: TASK_STATUS_LABELS.in_progress,
+  done: TASK_STATUS_LABELS.done,
+};
+
+export function hasActiveTaskFilters(filters: PlanningTaskFilters): boolean {
+  return Boolean(
+    filters.milestoneId ||
+      filters.assignee ||
+      filters.priority ||
+      filters.status,
+  );
+}
+
+export function filterPlanningTasks(
+  plan: PlanningData,
+  filters: PlanningTaskFilters,
+): PlanningTask[] {
+  return plan.tasks.filter((task) => {
+    if (filters.milestoneId && !task.milestoneIds.includes(filters.milestoneId)) {
+      return false;
+    }
+    if (filters.assignee === UNASSIGNED_FILTER) {
+      if (task.assignee?.trim()) return false;
+    } else if (filters.assignee) {
+      if ((task.assignee?.trim() ?? "") !== filters.assignee) return false;
+    }
+    if (filters.priority && task.priority !== filters.priority) {
+      return false;
+    }
+    if (filters.status === "open") {
+      if (task.status === "done") return false;
+    } else if (filters.status && task.status !== filters.status) {
+      return false;
+    }
+    return true;
+  });
+}
+
+export interface ActiveFilterChip {
+  key: keyof PlanningTaskFilters;
+  label: string;
+  valueLabel: string;
+}
+
+export function buildActiveFilterChips(
+  plan: PlanningData,
+  filters: PlanningTaskFilters,
+): ActiveFilterChip[] {
+  const chips: ActiveFilterChip[] = [];
+  if (filters.milestoneId) {
+    const idx = plan.milestones.findIndex((m) => m.id === filters.milestoneId);
+    const milestone = idx >= 0 ? plan.milestones[idx] : undefined;
+    chips.push({
+      key: "milestoneId",
+      label: "Milestone",
+      valueLabel: milestone
+        ? `${String(idx + 1).padStart(2, "0")} ${milestone.name}`
+        : filters.milestoneId,
+    });
+  }
+  if (filters.assignee) {
+    chips.push({
+      key: "assignee",
+      label: "Penanggung jawab",
+      valueLabel:
+        filters.assignee === UNASSIGNED_FILTER
+          ? "Tanpa penanggung jawab"
+          : filters.assignee,
+    });
+  }
+  if (filters.status) {
+    chips.push({
+      key: "status",
+      label: "Status",
+      valueLabel: TASK_FILTER_STATUS_LABELS[filters.status],
+    });
+  }
+  if (filters.priority) {
+    chips.push({
+      key: "priority",
+      label: "Prioritas",
+      valueLabel: TASK_PRIORITY_LABELS[filters.priority],
+    });
+  }
+  return chips;
+}
+
+export type TimelineScale = "month" | "week";
+
+export interface TimelineMonthTick {
+  key: string;
+  date: string;
+  label: string;
+  fullLabel: string;
+  x: number;
+}
+
+export interface TimelineWeekTick {
+  date: string;
+  label: string;
+  dayLabel: string;
+  x: number;
+}
+
+export interface TimelineAxis {
+  from: string;
+  toExclusive: string;
+  totalDays: number;
+  laneWidth: number;
+  months: TimelineMonthTick[];
+  weekTicks: TimelineWeekTick[];
+  todayInRange: boolean;
+  todayX: number;
+  targetInRange: boolean;
+  targetX: number;
+  xOf: (date: string) => number;
+  barPx: (start: string, end: string) => { left: number; width: number };
+}
+
+export function computeTimelineAxis(
+  plan: PlanningData,
+  scale: TimelineScale,
+  referenceDate: string = todayDate(),
+): TimelineAxis {
+  const safeToday = isCalendarDate(referenceDate) ? referenceDate : todayDate();
+  const allDates = [
+    plan.targetDate,
+    ...plan.milestones.flatMap((m) => [m.startDate, m.endDate]),
+    ...plan.tasks.flatMap((t) => [t.startDate || t.dueDate, t.dueDate]),
+  ]
+    .filter(isCalendarDate)
+    .sort();
+  const rawStart = allDates[0] || safeToday;
+  const rawEnd = allDates.at(-1) || plan.targetDate;
+  const from = monthStart(rawStart);
+  const toExclusive = nextMonthStart(rawEnd);
+  const totalDays = Math.max(1, dayNumber(toExclusive) - dayNumber(from));
+  const pxPerDay = scale === "week" ? 16 : 4.8;
+  const laneWidth = Math.max(
+    scale === "week" ? 960 : 680,
+    Math.round(totalDays * pxPerDay),
+  );
+  const xOf = (date: string) =>
+    Math.round(((dayNumber(date) - dayNumber(from)) / totalDays) * laneWidth);
+
+  const months: TimelineMonthTick[] = [];
+  let monthIndex = 0;
+  for (let d = from; d < toExclusive; d = nextMonthStart(d)) {
+    const label = formatMonthShort(d);
+    const showYear = monthIndex === 0 || d.slice(5, 7) === "01";
+    months.push({
+      key: d.slice(0, 7),
+      date: d,
+      label,
+      fullLabel: showYear ? `${label} ${d.slice(0, 4)}` : label,
+      x: xOf(d),
+    });
+    monthIndex += 1;
+  }
+
+  const weekTicks: TimelineWeekTick[] = [];
+  if (scale === "week") {
+    for (let d = mondayOf(from); d < toExclusive; d = addDays(d, 7)) {
+      if (d < from) continue;
+      weekTicks.push({
+        date: d,
+        label: formatShortDate(d),
+        dayLabel: String(Number(d.slice(8, 10))),
+        x: xOf(d),
+      });
+    }
+  }
+
+  const todayInRange = safeToday >= from && safeToday < toExclusive;
+  const todayX = todayInRange ? xOf(safeToday) : 0;
+  const targetInRange =
+    isCalendarDate(plan.targetDate) &&
+    plan.targetDate >= from &&
+    plan.targetDate < toExclusive;
+  const targetX = targetInRange
+    ? xOf(addDays(plan.targetDate, 1))
+    : laneWidth;
+
+  return {
+    from,
+    toExclusive,
+    totalDays,
+    laneWidth,
+    months,
+    weekTicks,
+    todayInRange,
+    todayX,
+    targetInRange,
+    targetX,
+    xOf,
+    barPx: (start, end) => {
+      const left = xOf(start);
+      const width = Math.max(10, xOf(addDays(end, 1)) - left);
+      return { left, width };
+    },
+  };
+}
+
+export function computeTimelineScrollTarget(input: {
+  todayX: number;
+  viewportWidth: number;
+  labelWidth: number;
+  totalWidth: number;
+}): number {
+  const visibleLane = Math.max(0, input.viewportWidth - input.labelWidth);
+  const maxScroll = Math.max(0, input.totalWidth - input.viewportWidth);
+  if (maxScroll <= 0) return 0;
+  const desired = Math.round(input.todayX - visibleLane * 0.25);
+  return Math.max(0, Math.min(maxScroll, desired));
+}
+
+export type TimelineLegendKey =
+  | "milestone"
+  | "task-todo"
+  | "task-in-progress"
+  | "task-done"
+  | "task-late"
+  | "task-waiting"
+  | "today"
+  | "target";
+
+export interface TimelineLegendItem {
+  key: TimelineLegendKey;
+  label: string;
+}
+
+export function computeTimelineLegend(input: {
+  hasMilestones: boolean;
+  showTasks: boolean;
+  visibleTasks: PlanningTask[];
+  plan: PlanningData;
+  today: string;
+  todayInRange: boolean;
+  targetInRange: boolean;
+}): TimelineLegendItem[] {
+  const items: TimelineLegendItem[] = [];
+  if (input.hasMilestones) {
+    items.push({ key: "milestone", label: "Milestone (isi = progres)" });
+  }
+  if (input.showTasks && input.visibleTasks.length > 0) {
+    let hasTodo = false;
+    let hasInProgress = false;
+    let hasDone = false;
+    let hasLate = false;
+    let hasWaiting = false;
+    for (const task of input.visibleTasks) {
+      if (task.status === "done") {
+        hasDone = true;
+      } else if (isTaskLate(task, input.today)) {
+        hasLate = true;
+      } else if (blockedBy(input.plan, task).length > 0) {
+        hasWaiting = true;
+      } else if (task.status === "in_progress") {
+        hasInProgress = true;
+      } else {
+        hasTodo = true;
+      }
+    }
+    if (hasTodo) {
+      items.push({ key: "task-todo", label: TASK_STATUS_LABELS.todo });
+    }
+    if (hasInProgress) {
+      items.push({
+        key: "task-in-progress",
+        label: TASK_STATUS_LABELS.in_progress,
+      });
+    }
+    if (hasDone) {
+      items.push({ key: "task-done", label: TASK_STATUS_LABELS.done });
+    }
+    if (hasLate) {
+      items.push({ key: "task-late", label: "Terlambat" });
+    }
+    if (hasWaiting) {
+      items.push({ key: "task-waiting", label: "Menunggu tugas lain" });
+    }
+  }
+  if (input.todayInRange) {
+    items.push({ key: "today", label: "Hari ini" });
+  }
+  if (input.targetInRange) {
+    items.push({ key: "target", label: "Target" });
+  }
+  return items;
 }
