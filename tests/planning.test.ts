@@ -4,14 +4,19 @@ import {
   addDays,
   applyTargetDateChange,
   blockedBy,
+  buildTaskChips,
   canApproveMilestone,
   defaultPlanningTab,
   formatDateRange,
   formatShortDate,
+  formatTaskDue,
   isCalendarDate,
   isPlanningData,
+  isTaskLate,
+  MILESTONE_STATUS_LABELS,
   milestoneProgress,
   milestoneStatus,
+  milestoneStatusKey,
   msUntilNextLocalMidnight,
   parseMilestoneLink,
   planningCounts,
@@ -26,6 +31,9 @@ import {
   setTaskStatus,
   subscribeTodayDate,
   targetCountdown,
+  TASK_PRIORITY_LABELS,
+  TASK_STATUS_LABELS,
+  taskLateDays,
   toggleTaskCompletion,
   validatePlanning,
   weeklyPlan,
@@ -330,7 +338,7 @@ describe("planning schedules and progress", () => {
     for (const task of plan.tasks) task.status = "done";
     expect(milestoneProgress(plan, "M1").percent).toBe(100);
     expect(milestoneStatus(plan, plan.milestones[0])).toBe(
-      "Menunggu konfirmasi DoD",
+      "Menunggu pemeriksaan kriteria",
     );
     plan.milestones[0].manuallyApproved = true;
     expect(milestoneStatus(plan, plan.milestones[0])).toBe("Selesai");
@@ -768,6 +776,215 @@ describe("planning header and navigation helpers", () => {
       // Advancing further after cleanup triggers no more updates
       vi.advanceTimersByTime(48 * 60 * 60 * 1000);
       expect(updates).toEqual(["2026-12-07", "2026-12-08", "2026-12-09"]);
+    });
+  });
+
+  describe("shared visuals helpers (status mapping, late detection, fixed chip order)", () => {
+    it("maps all four milestone status keys and Indonesian labels", () => {
+      const plan = createWeddingPlanningForDate("2027-05-22", "2026-12-06");
+      const m1 = plan.milestones[0];
+
+      // 1. Belum dimulai
+      expect(milestoneStatusKey(plan, m1)).toBe("todo");
+      expect(milestoneStatus(plan, m1)).toBe(MILESTONE_STATUS_LABELS.todo);
+      expect(milestoneStatus(plan, m1)).toBe("Belum dimulai");
+
+      // 2. Berjalan (when a task is in_progress or done)
+      const firstM1Task = plan.tasks.find((t) => t.milestoneIds.includes(m1.id))!;
+      const inProgPlan = setTaskStatus(plan, firstM1Task.id, "in_progress");
+      expect(milestoneStatusKey(inProgPlan, inProgPlan.milestones[0])).toBe("doing");
+      expect(milestoneStatus(inProgPlan, inProgPlan.milestones[0])).toBe("Berjalan");
+
+      // 3. Menunggu pemeriksaan kriteria (all tasks done, not approved)
+      const allDonePlan = {
+        ...plan,
+        tasks: plan.tasks.map((t) =>
+          t.milestoneIds.includes(m1.id) ? { ...t, status: "done" as const } : t,
+        ),
+      };
+      expect(milestoneStatusKey(allDonePlan, allDonePlan.milestones[0])).toBe("review");
+      expect(milestoneStatus(allDonePlan, allDonePlan.milestones[0])).toBe(
+        "Menunggu pemeriksaan kriteria",
+      );
+
+      // 4. Selesai (all tasks done + approved + has criteria)
+      const approvedPlan = {
+        ...allDonePlan,
+        milestones: allDonePlan.milestones.map((m) =>
+          m.id === m1.id ? { ...m, manuallyApproved: true } : m,
+        ),
+      };
+      expect(milestoneStatusKey(approvedPlan, approvedPlan.milestones[0])).toBe("done");
+      expect(milestoneStatus(approvedPlan, approvedPlan.milestones[0])).toBe("Selesai");
+
+      // Approved flag with zero criteria stays in review
+      const zeroCriteriaPlan = {
+        ...approvedPlan,
+        milestones: approvedPlan.milestones.map((m) =>
+          m.id === m1.id ? { ...m, definitionOfDone: [] } : m,
+        ),
+      };
+      expect(milestoneStatusKey(zeroCriteriaPlan, zeroCriteriaPlan.milestones[0])).toBe(
+        "review",
+      );
+    });
+
+    it("detects late tasks accurately and formats due labels for late, today, same-year, and next-year dates", () => {
+      const ref = "2026-12-06";
+
+      expect(taskLateDays({ status: "todo", dueDate: "2026-11-22" }, ref)).toBe(14);
+      expect(isTaskLate({ status: "todo", dueDate: "2026-11-22" }, ref)).toBe(true);
+      expect(formatTaskDue({ status: "todo", dueDate: "2026-11-22" }, ref)).toEqual({
+        text: "Terlambat 14 hari · 22 Nov",
+        isLate: true,
+        isToday: false,
+        lateDays: 14,
+      });
+
+      // Completed task past due date is NOT late
+      expect(taskLateDays({ status: "done", dueDate: "2026-11-22" }, ref)).toBe(0);
+      expect(isTaskLate({ status: "done", dueDate: "2026-11-22" }, ref)).toBe(false);
+      expect(formatTaskDue({ status: "done", dueDate: "2026-11-22" }, ref)).toEqual({
+        text: "22 Nov",
+        isLate: false,
+        isToday: false,
+        lateDays: 0,
+      });
+
+      // Due today
+      expect(formatTaskDue({ status: "in_progress", dueDate: "2026-12-06" }, ref)).toEqual({
+        text: "Hari ini",
+        isLate: false,
+        isToday: true,
+        lateDays: 0,
+      });
+
+      // Future same year vs next year
+      expect(formatTaskDue({ status: "todo", dueDate: "2026-12-27" }, ref)).toEqual({
+        text: "27 Des",
+        isLate: false,
+        isToday: false,
+        lateDays: 0,
+      });
+      expect(formatTaskDue({ status: "todo", dueDate: "2027-01-10" }, ref)).toEqual({
+        text: "10 Jan 2027",
+        isLate: false,
+        isToday: false,
+        lateDays: 0,
+      });
+    });
+
+    it("builds task chips in fixed order with ghost Penanggung jawab, priority, status, waiting, and cross-view milestones", () => {
+      const plan = createWeddingPlanning("may");
+      expect(TASK_PRIORITY_LABELS).toEqual({ P0: "Utama", P1: "Normal" });
+      expect(TASK_STATUS_LABELS).toEqual({
+        todo: "Belum dimulai",
+        in_progress: "Berjalan",
+        done: "Selesai",
+      });
+
+      // Task without assignee, normal priority, todo, no blockers, inside single milestone view
+      const unassigned = { ...plan.tasks[0], assignee: "   ", priority: "P1" as const, status: "todo" as const, dependencies: [] };
+      const singleViewChips = buildTaskChips(plan, unassigned, { showMilestones: false });
+      expect(singleViewChips.map((c) => c.kind)).toEqual(["assignee", "priority", "status"]);
+      expect(singleViewChips[0]).toEqual({
+        kind: "assignee",
+        isEmpty: true,
+        label: "Penanggung jawab",
+      });
+      expect(singleViewChips[1]).toEqual({
+        kind: "priority",
+        value: "P1",
+        label: "Normal",
+      });
+      expect(singleViewChips[2]).toEqual({
+        kind: "status",
+        value: "todo",
+        label: "Belum dimulai",
+      });
+
+      // Task with assignee, P0 Utama, in_progress, multiple incomplete blockers, cross-milestone view
+      const gate = plan.tasks.find((t) => t.id === "followup-1")!;
+      const richTask = {
+        ...gate,
+        assignee: "Nadia",
+        status: "in_progress" as const,
+        milestoneIds: ["M1", "M2"],
+      };
+      const crossViewChips = buildTaskChips(plan, richTask, { showMilestones: true });
+      expect(crossViewChips.map((c) => c.kind)).toEqual([
+        "assignee",
+        "priority",
+        "status",
+        "waiting",
+        "milestone",
+        "milestone",
+      ]);
+      expect(crossViewChips[0]).toEqual({
+        kind: "assignee",
+        isEmpty: false,
+        label: "Nadia",
+      });
+      expect(crossViewChips[1]).toEqual({
+        kind: "priority",
+        value: "P0",
+        label: "Utama",
+      });
+      expect(crossViewChips[2]).toEqual({
+        kind: "status",
+        value: "in_progress",
+        label: "Berjalan",
+      });
+      expect(crossViewChips[3]).toMatchObject({
+        kind: "waiting",
+        extraCount: 2,
+      });
+      if (crossViewChips[3].kind === "waiting") {
+        expect(crossViewChips[3].label).toMatch(/^Menunggu: .+ \+2$/);
+        expect(crossViewChips[3].allTitles).toHaveLength(3);
+      }
+      expect(crossViewChips[4]).toEqual({
+        kind: "milestone",
+        milestoneId: "M1",
+        number: "01",
+        label: "Persiapan awal",
+      });
+      expect(crossViewChips[5]).toEqual({
+        kind: "milestone",
+        milestoneId: "M2",
+        number: "02",
+        label: "Persiapan acara pernikahan",
+      });
+
+      // Completed task omits waiting chip even if dependencies are incomplete
+      const doneGate = { ...richTask, status: "done" as const };
+      const doneChips = buildTaskChips(plan, doneGate, { showMilestones: false });
+      expect(doneChips.map((c) => c.kind)).toEqual(["assignee", "priority", "status"]);
+      expect(doneChips[2]).toEqual({
+        kind: "status",
+        value: "done",
+        label: "Selesai",
+      });
+    });
+
+    it("marks late incomplete tasks with attention flag and overdue copy in planningStages for Peta", () => {
+      const plan = createWeddingPlanning("may");
+      // Make shared-1 done (due 2026-11-15) while shared-2 stays todo (due 2026-11-15)
+      const next = setTaskStatus(plan, "shared-1", "done");
+      const stages = planningStages(next, "2026-12-06");
+      const allItems = stages.flatMap((s) => s.items);
+
+      const doneItem = allItems.find((i) => i.id.endsWith("-shared-1"))!;
+      expect(doneItem.attention).toBeFalsy();
+      expect(doneItem.desc).not.toContain("Terlambat");
+
+      const lateItem = allItems.find((i) => i.id.endsWith("-shared-2"))!;
+      expect(lateItem.attention).toBe(true);
+      expect(lateItem.desc).toContain("Terlambat 21 hari");
+
+      const futureItem = allItems.find((i) => i.id.endsWith("-followup-15"))!;
+      expect(futureItem.attention).toBeFalsy();
+      expect(futureItem.desc).not.toContain("Terlambat");
     });
   });
 });

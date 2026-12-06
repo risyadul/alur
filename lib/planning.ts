@@ -452,21 +452,174 @@ export function reconcileMilestoneApprovals(
   };
 }
 
-export function milestoneStatus(
+export type MilestoneStatusKey = "todo" | "doing" | "review" | "done";
+
+export const MILESTONE_STATUS_LABELS: Record<MilestoneStatusKey, string> = {
+  todo: "Belum dimulai",
+  doing: "Berjalan",
+  review: "Menunggu pemeriksaan kriteria",
+  done: "Selesai",
+};
+
+export const TASK_PRIORITY_LABELS: Record<Priority, string> = {
+  P0: "Utama",
+  P1: "Normal",
+};
+
+export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
+  todo: "Belum dimulai",
+  in_progress: "Berjalan",
+  done: "Selesai",
+};
+
+export function milestoneStatusKey(
   plan: PlanningData,
   m: PlanningMilestone,
-): string {
+): MilestoneStatusKey {
   const p = milestoneProgress(plan, m.id);
   if (p.total > 0 && p.done === p.total)
     return m.manuallyApproved && canApproveMilestone(plan, m).canApprove
-      ? "Selesai"
-      : "Menunggu konfirmasi DoD";
+      ? "done"
+      : "review";
   return p.done ||
     plan.tasks.some(
       (t) => t.milestoneIds.includes(m.id) && t.status === "in_progress",
     )
-    ? "Berjalan"
-    : "Belum dimulai";
+    ? "doing"
+    : "todo";
+}
+
+export function milestoneStatus(
+  plan: PlanningData,
+  m: PlanningMilestone,
+): string {
+  return MILESTONE_STATUS_LABELS[milestoneStatusKey(plan, m)];
+}
+
+export function taskLateDays(
+  task: Pick<PlanningTask, "status" | "dueDate">,
+  referenceDate: string = todayDate(),
+): number {
+  if (task.status === "done") return 0;
+  const diff = dayNumber(referenceDate) - dayNumber(task.dueDate);
+  return diff > 0 ? diff : 0;
+}
+
+export function isTaskLate(
+  task: Pick<PlanningTask, "status" | "dueDate">,
+  referenceDate: string = todayDate(),
+): boolean {
+  return taskLateDays(task, referenceDate) > 0;
+}
+
+export interface TaskDueDisplay {
+  text: string;
+  isLate: boolean;
+  isToday: boolean;
+  lateDays: number;
+}
+
+export function formatTaskDue(
+  task: Pick<PlanningTask, "status" | "dueDate">,
+  referenceDate: string = todayDate(),
+): TaskDueDisplay {
+  const lateDays = taskLateDays(task, referenceDate);
+  const shortDue =
+    task.dueDate.slice(0, 4) === referenceDate.slice(0, 4)
+      ? formatShortDate(task.dueDate)
+      : formatDate(task.dueDate);
+  if (lateDays > 0) {
+    return {
+      text: `Terlambat ${lateDays} hari · ${shortDue}`,
+      isLate: true,
+      isToday: false,
+      lateDays,
+    };
+  }
+  const isToday = task.status !== "done" && task.dueDate === referenceDate;
+  return {
+    text: isToday ? "Hari ini" : shortDue,
+    isLate: false,
+    isToday,
+    lateDays: 0,
+  };
+}
+
+export type TaskChip =
+  | { kind: "assignee"; isEmpty: boolean; label: string }
+  | { kind: "priority"; value: Priority; label: string }
+  | { kind: "status"; value: TaskStatus; label: string }
+  | {
+      kind: "waiting";
+      firstTitle: string;
+      extraCount: number;
+      allTitles: string[];
+      label: string;
+    }
+  | { kind: "milestone"; milestoneId: string; number: string; label: string };
+
+/**
+ * Build the fixed-order chip sequence for a task row:
+ * 1. Penanggung jawab (ghost "+ Penanggung jawab" when empty)
+ * 2. Prioritas (Utama / Normal)
+ * 3. Status (Belum dimulai / Berjalan / Selesai)
+ * 4. Menunggu: <title> (when incomplete and blocked by incomplete tasks)
+ * 5. Milestone (in cross-milestone views when showMilestones is true)
+ */
+export function buildTaskChips(
+  plan: PlanningData,
+  task: PlanningTask,
+  options: { showMilestones?: boolean } = {},
+): TaskChip[] {
+  const assignee = task.assignee?.trim() ?? "";
+  const chips: TaskChip[] = [
+    assignee
+      ? { kind: "assignee", isEmpty: false, label: assignee }
+      : { kind: "assignee", isEmpty: true, label: "Penanggung jawab" },
+    {
+      kind: "priority",
+      value: task.priority,
+      label: TASK_PRIORITY_LABELS[task.priority],
+    },
+    {
+      kind: "status",
+      value: task.status,
+      label: TASK_STATUS_LABELS[task.status],
+    },
+  ];
+
+  if (task.status !== "done") {
+    const blockers = blockedBy(plan, task);
+    if (blockers.length > 0) {
+      const firstTitle = blockers[0].title;
+      const extraCount = blockers.length - 1;
+      chips.push({
+        kind: "waiting",
+        firstTitle,
+        extraCount,
+        allTitles: blockers.map((b) => b.title),
+        label:
+          extraCount > 0
+            ? `Menunggu: ${firstTitle} +${extraCount}`
+            : `Menunggu: ${firstTitle}`,
+      });
+    }
+  }
+
+  if (options.showMilestones) {
+    for (const milestoneId of task.milestoneIds) {
+      const idx = plan.milestones.findIndex((m) => m.id === milestoneId);
+      if (idx === -1) continue;
+      chips.push({
+        kind: "milestone",
+        milestoneId,
+        number: String(idx + 1).padStart(2, "0"),
+        label: plan.milestones[idx].name,
+      });
+    }
+  }
+
+  return chips;
 }
 export function blockedBy(
   plan: PlanningData,
@@ -753,24 +906,37 @@ export function resolveRetryPlan(
   return pending.nextPlan;
 }
 
-export function planningStages(plan: PlanningData): Stage[] {
+export function planningStages(
+  plan: PlanningData,
+  referenceDate: string = todayDate(),
+): Stage[] {
   return plan.milestones.map((m) => ({
     id: m.id,
     name: m.name,
     items: plan.tasks
       .filter((t) => t.milestoneIds.includes(m.id))
-      .map((t) => ({
-        id: `${m.id}-${t.id}`,
-        text: t.title,
-        done: t.status === "done",
-        desc: [
-          formatDate(t.dueDate),
-          t.assignee,
-          t.expectedOutput,
-          blockedBy(plan, t).length ? "Menunggu tugas lain" : "",
-        ]
-          .filter(Boolean)
-          .join(" · "),
-      })),
+      .map((t) => {
+        const lateDays = taskLateDays(t, referenceDate);
+        const dueLabel =
+          lateDays > 0
+            ? `Terlambat ${lateDays} hari · ${formatDate(t.dueDate)}`
+            : formatDate(t.dueDate);
+        return {
+          id: `${m.id}-${t.id}`,
+          text: t.title,
+          done: t.status === "done",
+          attention: lateDays > 0 || undefined,
+          desc: [
+            dueLabel,
+            t.assignee?.trim() || "",
+            t.expectedOutput?.trim() || "",
+            t.status !== "done" && blockedBy(plan, t).length
+              ? "Menunggu tugas lain"
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        };
+      }),
   }));
 }
