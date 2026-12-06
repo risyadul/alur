@@ -26,6 +26,7 @@ import {
   resolveRetryPlan,
   resolveSavePillState,
   saveFooterStatus,
+  subscribeTodayDate,
   targetCountdown,
   todayDate,
   toggleTaskCompletion,
@@ -216,6 +217,10 @@ export function PlanningView({
       menuBtnRef.current?.focus();
       return;
     }
+    if (event.key === "Tab") {
+      setMenuOpen(false);
+      return;
+    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const items = Array.from(
       menuRef.current?.querySelectorAll<HTMLButtonElement>(
@@ -275,18 +280,9 @@ export function PlanningView({
   }, [tab, scrollTabIntoViewHorizontally, updateTabFade]);
 
   useEffect(() => {
-    const syncToday = () => {
-      const current = todayDate();
-      setToday((prev) => (prev === current ? prev : current));
-    };
-    const handleVisibility = () => {
-      if (document.visibilityState === "visible") syncToday();
-    };
-    window.addEventListener("focus", syncToday);
-    document.addEventListener("visibilitychange", handleVisibility);
+    const unsubscribeToday = subscribeTodayDate(setToday);
     return () => {
-      window.removeEventListener("focus", syncToday);
-      document.removeEventListener("visibilitychange", handleVisibility);
+      unsubscribeToday();
       if (scenarioNoticeTimerRef.current !== null) {
         window.clearTimeout(scenarioNoticeTimerRef.current);
       }
@@ -450,7 +446,8 @@ export function PlanningView({
   }
   async function handleRetrySave() {
     if (!pendingRetry) return;
-    const resolved = resolveRetryPlan(plan, pendingRetry);
+    const retry = pendingRetry;
+    const resolved = resolveRetryPlan(plan, retry);
     if (!resolved) {
       setPendingRetry(null);
       setError(
@@ -458,7 +455,19 @@ export function PlanningView({
       );
       return;
     }
-    await save(resolved, { retry: pendingRetry });
+    const ok = await save(resolved, {
+      inModal: retry.source !== "inline",
+      retry,
+    });
+    if (ok) {
+      if (retry.source === "target-modal") {
+        setTargetDraft(resolved.targetDate);
+        setIsEditingTarget(false);
+      } else if (retry.source === "scenario-modal") {
+        setTargetDraft(resolved.targetDate);
+        setPreviewTargetDate(null);
+      }
+    }
   }
   async function saveTargetDate() {
     const draft = targetDraft;
@@ -606,12 +615,9 @@ export function PlanningView({
               ref={menuWrapRef}
               className="planning-menu-wrap"
               onBlur={(event) => {
-                if (
-                  menuOpen &&
-                  !event.currentTarget.contains(
-                    event.relatedTarget as Node | null,
-                  )
-                ) {
+                // Ignore null relatedTarget: WebKit fires blur(null) on button mousedown before click.
+                const next = event.relatedTarget as Node | null;
+                if (menuOpen && next !== null && !event.currentTarget.contains(next)) {
                   setMenuOpen(false);
                 }
               }}
@@ -1035,11 +1041,11 @@ export function PlanningView({
         )}
         </div>
       </main>
-      {scenarioNotice && (
-        <div className="planning-toast" role="status" aria-live="polite">
-          {scenarioNotice}
-        </div>
-      )}
+      <div role="status" aria-live="polite">
+        {scenarioNotice && (
+          <div className="planning-toast">{scenarioNotice}</div>
+        )}
+      </div>
       <Sheet
         isOpen={isEditingTarget}
         onClose={closeTargetEditor}
