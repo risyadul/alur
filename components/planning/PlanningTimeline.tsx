@@ -59,7 +59,8 @@ export function PlanningTimeline({
   const [canScroll, setCanScroll] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLDivElement>(null);
-  const lastAutoScrollKeyRef = useRef<string | null>(null);
+  const lastAutoScrollScaleRef = useRef<TimelineScale | null>(null);
+  const latestAxisRef = useRef({ todayInRange: false, todayX: 0 });
 
   const axis = useMemo(
     () => computeTimelineAxis(plan, scale, today),
@@ -134,34 +135,51 @@ export function PlanningTimeline({
     };
   }, [axis.laneWidth, scale, hasMilestones]);
 
-  // Auto-scroll to today ONLY on initial mount or when scale/axis geometry changes,
-  // never when the user changes task filters (preserves their horizontal scroll place).
+  // Keep latest axis coordinates readable from the mount/scale auto-scroll rAF
+  // without re-triggering auto-scroll when plan edits or midnight rollovers change geometry.
   useEffect(() => {
+    latestAxisRef.current = {
+      todayInRange: axis.todayInRange,
+      todayX: axis.todayX,
+    };
+  }, [axis.todayInRange, axis.todayX]);
+
+  // Auto-scroll to today ONLY on first mount (when milestones exist) and when the
+  // user changes the scale; never on task filter changes, range-widening edits, or
+  // midnight rollovers. Setting the ref inside the rAF callback keeps it StrictMode-safe.
+  useEffect(() => {
+    if (!hasMilestones) {
+      lastAutoScrollScaleRef.current = null;
+      return;
+    }
     const scroller = scrollRef.current;
     const table = tableRef.current;
-    if (!scroller || !table || !hasMilestones || !axis.todayInRange) return;
-
-    const autoScrollKey = `${scale}|${axis.from}|${axis.toExclusive}|${axis.todayX}|${axis.laneWidth}`;
-    if (lastAutoScrollKeyRef.current === autoScrollKey) return;
+    if (!scroller || !table) return;
+    if (lastAutoScrollScaleRef.current === scale) return;
 
     const raf = window.requestAnimationFrame(() => {
-      lastAutoScrollKeyRef.current = autoScrollKey;
+      lastAutoScrollScaleRef.current = scale;
+      const { todayInRange, todayX } = latestAxisRef.current;
+      if (!todayInRange) return;
       const labelWidth =
         parseFloat(
           getComputedStyle(table).getPropertyValue("--timeline-label-width"),
         ) || 136;
       const targetLeft = computeTimelineScrollTarget({
-        todayX: axis.todayX,
+        todayX,
         viewportWidth: scroller.clientWidth,
         labelWidth,
         totalWidth: scroller.scrollWidth,
       });
-      if (targetLeft <= 0) return;
+      if (targetLeft <= 0) {
+        scroller.scrollTo({ left: 0, behavior: "instant" });
+        return;
+      }
       const prefersReduced =
         window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ??
         false;
       if (prefersReduced) {
-        scroller.scrollLeft = targetLeft;
+        scroller.scrollTo({ left: targetLeft, behavior: "instant" });
       } else {
         scroller.scrollTo({ left: targetLeft, behavior: "smooth" });
       }
@@ -170,15 +188,7 @@ export function PlanningTimeline({
     return () => {
       window.cancelAnimationFrame(raf);
     };
-  }, [
-    axis.todayInRange,
-    axis.todayX,
-    axis.from,
-    axis.toExclusive,
-    axis.laneWidth,
-    scale,
-    hasMilestones,
-  ]);
+  }, [scale, hasMilestones]);
 
   function handleScrollerKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     const scroller = scrollRef.current;
@@ -219,8 +229,7 @@ export function PlanningTimeline({
     axis.targetInRange &&
     Math.abs(axis.targetX - axis.todayX) < 135;
 
-  const noMatchingTasksUnderFilter =
-    hasFilters && plan.tasks.length > 0 && tasks.length === 0;
+  const noMatchingTasksUnderFilter = hasFilters && tasks.length === 0;
 
   return (
     <section aria-labelledby="timeline-heading">
@@ -431,9 +440,7 @@ export function PlanningTimeline({
                             className="planning-timeline-filter-note"
                             data-timeline-milestone-hidden-note
                           >
-                            {allFilteredOut
-                              ? `${hiddenTasksCount} tugas tersembunyi oleh filter`
-                              : `${hiddenTasksCount} tugas lain tersembunyi oleh filter`}
+                            {`${hiddenTasksCount} tugas tersembunyi oleh filter`}
                           </span>
                         )}
                       </button>

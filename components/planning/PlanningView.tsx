@@ -360,6 +360,16 @@ export function PlanningView({
   }
   const [filters, setFilters] =
     useState<PlanningTaskFilters>(EMPTY_TASK_FILTERS);
+  const milestoneIdsKey = plan.milestones.map((m) => m.id).join("\0");
+  const [prevMilestoneIdsKey, setPrevMilestoneIdsKey] =
+    useState(milestoneIdsKey);
+  if (milestoneIdsKey !== prevMilestoneIdsKey) {
+    setPrevMilestoneIdsKey(milestoneIdsKey);
+    const sanitized = sanitizeTaskFilters(plan, filters);
+    if (sanitized.milestoneId !== filters.milestoneId) {
+      setFilters(sanitized);
+    }
+  }
   const [previewTargetDate, setPreviewTargetDate] = useState<string | null>(
     null,
   );
@@ -480,6 +490,10 @@ export function PlanningView({
     if (!inSheet) setErr("");
     try {
       await onSave(prepared.plan);
+      setFilters((prev) => {
+        const sanitized = sanitizeTaskFilters(prepared.plan, prev);
+        return sanitized.milestoneId === prev.milestoneId ? prev : sanitized;
+      });
       setPendingRetry(null);
       setError("");
       if (inModal) setModalError("");
