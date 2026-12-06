@@ -3115,6 +3115,41 @@ test.describe("Planning localStorage harness", () => {
     await expect(page.locator("[data-filter-count]")).toHaveText(
       "Semua 2 tugas",
     );
+
+    // R3: deleted milestone ID is cleared from filter state (not merely masked), so if "M2" reappears later it must NOT re-apply the filter
+    await page.getByRole("tab", { name: "Susun" }).click();
+    await page.evaluate(() => {
+      const orig = window.crypto.randomUUID.bind(window.crypto);
+      let used = false;
+      Object.defineProperty(window.crypto, "randomUUID", {
+        configurable: true,
+        writable: true,
+        value: () => {
+          if (!used) {
+            used = true;
+            return "M2----------" as `${string}-${string}-${string}-${string}-${string}`;
+          }
+          return orig();
+        },
+      });
+    });
+    await page.getByRole("button", { name: "Tambah milestone" }).click();
+    const reAddDialog = page.getByRole("dialog", { name: "Tambah milestone" });
+    await expect(reAddDialog).toBeVisible();
+    await reAddDialog.getByLabel("Nama milestone").fill("Milestone pengganti");
+    await reAddDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(reAddDialog).toBeHidden();
+    await page.evaluate(() => {
+      delete (window.crypto as { randomUUID?: unknown }).randomUUID;
+    });
+    await expect(
+      page.locator('details[data-milestone-id="M2"]'),
+    ).toBeVisible();
+    await page.getByRole("tab", { name: "Mingguan" }).click();
+    await expect(page.locator("[data-active-filters]")).toHaveCount(0);
+    await expect(page.locator("[data-filter-count]")).toHaveText(
+      "Semua 2 tugas",
+    );
   });
 
   test("Timeline: reference lines, grouped tasks, Bulanan/Mingguan scale, adaptive legend, no clipped month labels, and mobile auto-scroll", async ({
@@ -3318,11 +3353,16 @@ test.describe("Planning localStorage harness", () => {
       .getByRole("button", { name: "Kosongkan filter" })
       .click();
 
-    // Filtering to status=done keeps ALL 3 milestones visible; M2 shows filtered-out note
+    // Filtering to status=done keeps ALL 3 milestones visible; M1 & M2 show filter-hidden note true with Tampilkan tugas on or off
     await tlFilterBar.getByLabel("Status").selectOption("done");
     await expect(
       page.locator('[data-timeline-milestone-id="M1"]'),
     ).toBeVisible();
+    await expect(
+      page.locator(
+        '[data-timeline-milestone-id="M1"] [data-timeline-milestone-hidden-note]',
+      ),
+    ).toHaveText("1 tugas tersembunyi oleh filter");
     await expect(
       page.locator('[data-timeline-milestone-id="M2"]'),
     ).toBeVisible();
@@ -3333,44 +3373,114 @@ test.describe("Planning localStorage harness", () => {
       page.locator(
         '[data-timeline-milestone-id="M2"] [data-timeline-milestone-hidden-note]',
       ),
-    ).toContainText("1 tugas tersembunyi oleh filter");
+    ).toHaveText("1 tugas tersembunyi oleh filter");
     await expect(
       page.locator('[data-timeline-milestone-id="M3"]'),
     ).toBeVisible();
+    // With "Tampilkan tugas" off, the hidden note still uses wording accurate without task rows on screen
+    await page.getByLabel("Tampilkan tugas").uncheck();
+    await expect(
+      page.locator(
+        '[data-timeline-milestone-id="M1"] [data-timeline-milestone-hidden-note]',
+      ),
+    ).toHaveText("1 tugas tersembunyi oleh filter");
+    await page.getByLabel("Tampilkan tugas").check();
     await tlFilterBar
       .getByRole("button", { name: "Kosongkan filter" })
       .click();
 
-    // L2: changing filters does NOT reset Timeline horizontal scroll position
+    // L2 / R1 / R2: changing filters or widening the Timeline date range does NOT reset horizontal scroll
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page
+    const bulananBtn = page
       .locator("[data-timeline-scale]")
-      .getByRole("button", { name: "Bulanan" })
-      .click();
-    await page
+      .getByRole("button", { name: "Bulanan" });
+    const mingguanBtn = page
       .locator("[data-timeline-scale]")
-      .getByRole("button", { name: "Mingguan" })
-      .click();
+      .getByRole("button", { name: "Mingguan" });
+    await bulananBtn.click();
+    await expect(bulananBtn).toHaveAttribute("aria-pressed", "true");
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await mingguanBtn.click();
+    await expect(mingguanBtn).toHaveAttribute("aria-pressed", "true");
     const scroller = page.locator("[data-timeline-scroller]");
+    // R1: wait deterministically until Mingguan auto-scroll lands and settles across two rAFs
     await expect
-      .poll(async () => scroller.evaluate((el) => el.scrollLeft))
-      .toBeGreaterThan(0);
+      .poll(async () =>
+        scroller.evaluate(
+          (el) =>
+            new Promise<{ settled: boolean; left: number }>((resolve) => {
+              requestAnimationFrame(() => {
+                const first = el.scrollLeft;
+                requestAnimationFrame(() => {
+                  const second = el.scrollLeft;
+                  resolve({
+                    settled: first > 0 && first === second,
+                    left: second,
+                  });
+                });
+              });
+            }),
+        ),
+      )
+      .toMatchObject({ settled: true });
+
     await scroller.evaluate((el) => {
       el.scrollLeft = 900;
     });
     const beforeFilterScroll = await scroller.evaluate((el) => el.scrollLeft);
     expect(beforeFilterScroll).toBe(900);
+
+    // Filter change preserves horizontal scroll position (deterministic double-rAF wait, no fixed timeout)
     await tlFilterBar.getByLabel("Prioritas").selectOption("P0");
-    await page.waitForTimeout(150);
+    await expect(
+      tlFilterBar.locator('[data-active-filter="priority"]'),
+    ).toContainText("Utama");
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
     const afterFilterScroll = await scroller.evaluate((el) => el.scrollLeft);
     expect(afterFilterScroll).toBe(beforeFilterScroll);
     await tlFilterBar
       .getByRole("button", { name: "Kosongkan filter" })
       .click();
+    await expect(tlFilterBar.locator("[data-active-filters]")).toHaveCount(0);
+
+    // R2: editing a task to widen the Timeline date range preserves horizontal scroll position
+    const widthBeforeEdit = await scroller.evaluate((el) => el.scrollWidth);
+    const scrollBeforeEdit = await scroller.evaluate((el) => el.scrollLeft);
+    expect(scrollBeforeEdit).toBe(900);
     await page
-      .locator("[data-timeline-scale]")
-      .getByRole("button", { name: "Bulanan" })
+      .locator(
+        '[data-timeline-task-id="tl-wait"] .planning-timeline-label--task',
+      )
       .click();
+    const editTaskDialog = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(editTaskDialog).toBeVisible();
+    await editTaskDialog.getByLabel("Tenggat", { exact: true }).fill("2027-11-20");
+    await editTaskDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(editTaskDialog).toBeHidden();
+    await expect
+      .poll(async () => scroller.evaluate((el) => el.scrollWidth))
+      .toBeGreaterThan(widthBeforeEdit);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    const scrollAfterEdit = await scroller.evaluate((el) => el.scrollLeft);
+    expect(scrollAfterEdit).toBe(scrollBeforeEdit);
+
+    await bulananBtn.click();
+    await expect(bulananBtn).toHaveAttribute("aria-pressed", "true");
 
     // 5. Mobile 390px: sticky label column, visible swipe cue, auto-scroll to today (with reduced-motion respected), zero page overflow
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -3463,17 +3573,35 @@ test.describe("Planning localStorage harness", () => {
       await expect(
         page.getByRole("button", { name: "Lihat timeline" }),
       ).toHaveCount(0);
-      // L3: Ringkasan empty CTA routes through setTab (cleans up open Lainnya menu + resets initialAddMilestone on close)
+      // L3: Ringkasan empty CTA routes through setTab (switches to Susun, closes Lainnya menu, opens Tambah milestone, and resets initialAddMilestone on close)
       await page.getByRole("button", { name: "Lainnya" }).click();
       await expect(page.getByRole("menu", { name: "Lainnya" })).toBeVisible();
       await page
         .getByRole("button", { name: "Tambah milestone pertama" })
         .click();
       await expect(page.getByRole("menu", { name: "Lainnya" })).toBeHidden();
+      await expect(page.getByRole("tab", { name: "Susun" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await expect(page.getByRole("tab", { name: "Ringkasan" })).toHaveAttribute(
+        "aria-selected",
+        "false",
+      );
       const msDialog = page.getByRole("dialog", { name: "Tambah milestone" });
       await expect(msDialog).toBeVisible();
       await msDialog.getByRole("button", { name: "Batal" }).click();
       await expect(msDialog).toBeHidden();
+      // Switching away and back to Susun proves initialAddMilestone was reset (dialog does not re-open)
+      await page.getByRole("tab", { name: "Ringkasan" }).click();
+      await page.getByRole("tab", { name: "Susun" }).click();
+      await expect(page.getByRole("tab", { name: "Susun" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await expect(
+        page.getByRole("dialog", { name: "Tambah milestone" }),
+      ).toHaveCount(0);
 
       // Mingguan empty state: hides filter bar, offers Buka Susun primary action
       await page.getByRole("tab", { name: "Mingguan" }).click();
@@ -3530,5 +3658,26 @@ test.describe("Planning localStorage harness", () => {
         }
       }
     }
+
+    // Nit: A plan with milestones but 0 tasks still shows the Timeline filter notice when a filter is active
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("tab", { name: "Susun" }).click();
+    await page
+      .getByRole("button", { name: "Tambah milestone pertama" })
+      .click();
+    const firstMsDialog = page.getByRole("dialog", { name: "Tambah milestone" });
+    await expect(firstMsDialog).toBeVisible();
+    await firstMsDialog.getByLabel("Nama milestone").fill("Persiapan pindahan");
+    await firstMsDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(firstMsDialog).toBeHidden();
+    await page.getByRole("tab", { name: "Timeline" }).click();
+    const emptyTasksFilterBar = page.locator("[data-filter-bar]");
+    await expect(emptyTasksFilterBar).toBeVisible();
+    await expect(page.locator("[data-timeline-filter-notice]")).toHaveCount(0);
+    await emptyTasksFilterBar.getByLabel("Status").selectOption("done");
+    await expect(page.locator("[data-timeline-filter-notice]")).toBeVisible();
+    await expect(
+      page.locator("[data-timeline-filter-notice]"),
+    ).toContainText("Tidak ada tugas yang cocok dengan filter aktif");
   });
 });
