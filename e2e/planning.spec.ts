@@ -88,7 +88,9 @@ test.describe("Planning localStorage harness", () => {
     await expect(
       page.getByRole("heading", { name: "Menuju Pernikahan" }),
     ).toBeVisible();
-    await expect(page.getByText("Target 16 Okt 2027")).toBeVisible();
+    await expect(page.locator(".planning-target-btn")).toContainText(
+      "16 Okt 2027",
+    );
     // Must not start with overdue tasks
     await expect(page.getByText(/Terlambat/)).toHaveCount(0);
   });
@@ -107,16 +109,19 @@ test.describe("Planning localStorage harness", () => {
       page.getByRole("heading", { name: "Menuju Pernikahan" }),
     ).toBeVisible();
 
-    // Hand-edit Milestone 1 end date
+    // Wedding plan opens on Ringkasan; switch to Susun to hand-edit Milestone 1 end date
+    await page.getByRole("tab", { name: "Susun" }).click();
     await page.getByRole("button", { name: "Ubah milestone" }).first().click();
     const msDialog = page.getByRole("dialog");
     await msDialog.getByLabel("Selesai", { exact: true }).fill("2027-01-25");
     await msDialog.getByRole("button", { name: "Simpan" }).click();
     await expect(msDialog).toBeHidden();
 
-    // Open scenario preview for Maret
-    await page.locator("details.planning-options > summary").click();
-    await page.getByRole("button", { name: "Skenario Maret" }).click();
+    // Open scenario preview for Maret from header scenario control
+    await page
+      .getByRole("group", { name: "Skenario" })
+      .getByRole("button", { name: "Maret" })
+      .click();
     const previewDialog = page.getByRole("dialog");
     await expect(
       previewDialog.getByRole("heading", { name: "Tinjau perubahan jadwal" }),
@@ -143,7 +148,9 @@ test.describe("Planning localStorage harness", () => {
     // Applying replaces dates and closes preview
     await previewDialog.getByRole("button", { name: /Terapkan/ }).click();
     await expect(previewDialog).toBeHidden();
-    await expect(page.getByText("Target 27 Mar 2027")).toBeVisible();
+    await expect(page.locator(".planning-target-btn")).toContainText(
+      "27 Mar 2027",
+    );
   });
 
   test("legacy scenarioDates plan preview does not promise compression", async ({
@@ -227,8 +234,10 @@ test.describe("Planning localStorage harness", () => {
       page.getByRole("heading", { name: "Pernikahan Lama" }),
     ).toBeVisible();
 
-    await page.locator("details.planning-options > summary").click();
-    await page.getByRole("button", { name: "Skenario Maret" }).click();
+    await page
+      .getByRole("group", { name: "Skenario" })
+      .getByRole("button", { name: "Maret" })
+      .click();
     const previewDialog = page.getByRole("dialog");
     await expect(
       previewDialog.getByText(/Jadwal skenario tetap tersimpan/i),
@@ -241,7 +250,9 @@ test.describe("Planning localStorage harness", () => {
     ).toHaveCount(0);
     await previewDialog.getByRole("button", { name: /Terapkan/ }).click();
     await expect(previewDialog).toBeHidden();
-    await expect(page.getByText("Target 27 Mar 2027")).toBeVisible();
+    await expect(page.locator(".planning-target-btn")).toContainText(
+      "27 Mar 2027",
+    );
   });
 
   test("Kriteria selesai panel is always visible, gated, and auto-resets with inline explanation", async ({
@@ -339,8 +350,7 @@ test.describe("Planning localStorage harness", () => {
         .getByLabel("Tanggal target (wajib)", { exact: true })
         .fill("2027-06-15");
       await blankDialog.getByRole("button", { name: "Buat alur" }).click();
-      await page.locator("details.planning-options > summary").click();
-      await page.getByRole("button", { name: "Peta", exact: true }).click();
+      await page.getByRole("tab", { name: "Peta", exact: true }).click();
       await expect(page.getByText("Belum ada milestone")).toBeVisible();
       await expect(page.getByText(/\btahap\b/i)).toHaveCount(0);
 
@@ -356,8 +366,7 @@ test.describe("Planning localStorage harness", () => {
         page.getByRole("heading", { name: "Menuju Pernikahan" }),
       ).toBeVisible();
 
-      await page.locator("details.planning-options > summary").click();
-      await page.getByRole("button", { name: "Peta", exact: true }).click();
+      await page.getByRole("tab", { name: "Peta", exact: true }).click();
       const lipatBtn = page.getByRole("button", { name: "Lipat semua" });
       await expect(lipatBtn).toBeVisible();
       await page.waitForTimeout(350);
@@ -440,17 +449,17 @@ test.describe("Planning localStorage harness", () => {
       .getByLabel("Tanggal target (wajib)", { exact: true })
       .fill("2027-06-15");
     await blankDialog.getByRole("button", { name: "Buat alur" }).click();
-    await page.locator("details.planning-options > summary").click();
-    await page.getByRole("button", { name: "Mingguan" }).click();
+    await page.getByRole("tab", { name: "Mingguan" }).click();
     await expect(page.getByText(/Minggu 1/)).toHaveCount(0);
     await expect(page.getByText(/Belum ada tugas/)).toBeVisible();
 
     // 2. Lainnya menu closes on outside click
-    const lainnya = page.locator("details.planning-options");
-    await lainnya.locator("> summary").click();
-    await expect(lainnya).toHaveAttribute("open", "");
+    const lainnyaBtn = page.getByRole("button", { name: "Lainnya" });
+    await lainnyaBtn.click();
+    const lainnyaMenu = page.getByRole("menu", { name: "Lainnya" });
+    await expect(lainnyaMenu).toBeVisible();
     await page.locator("h1").click();
-    await expect(lainnya).not.toHaveAttribute("open", "");
+    await expect(lainnyaMenu).toBeHidden();
 
     // Create wedding plan for remaining checks
     await page.getByRole("button", { name: "Kembali ke semua alur" }).click();
@@ -463,6 +472,9 @@ test.describe("Planning localStorage harness", () => {
     await expect(
       page.getByRole("heading", { name: "Menuju Pernikahan" }),
     ).toBeVisible();
+
+    // Switch to Susun tab for editor checks (filled plan opens on Ringkasan)
+    await page.getByRole("tab", { name: "Susun" }).click();
 
     // 3. Date-range formatting uses en-dash without "sampai"
     await expect(page.locator(".planning-editor-summary").first()).not.toContainText(
@@ -510,7 +522,7 @@ test.describe("Planning localStorage harness", () => {
     await expect(firstTaskRow).toContainText("Berjalan");
 
     // 6. Timeline last month label is not clipped past table right edge
-    await page.getByRole("button", { name: "Jadwal", exact: true }).click();
+    await page.getByRole("tab", { name: "Timeline", exact: true }).click();
     const timelineCheck = await page.evaluate(() => {
       const table = document.querySelector<HTMLElement>(
         ".planning-timeline-table",
@@ -539,7 +551,7 @@ test.describe("Planning localStorage harness", () => {
       .first()
       .click();
     const detailDialog = page.getByRole("dialog");
-    await detailDialog.getByRole("button", { name: "Buka Rencana" }).click();
+    await detailDialog.getByRole("button", { name: "Lihat di Susun" }).click();
     await expect(detailDialog).toBeHidden();
     const m4Details = page.locator('details[data-milestone-id="M4"]');
     await expect(m4Details).toHaveAttribute("open", "");
@@ -558,6 +570,8 @@ test.describe("Planning localStorage harness", () => {
     expect(pageErrors).toEqual([]);
 
     // 8. Export JSON revokes object URL asynchronously (not synchronously)
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    await expect(page.getByRole("menu", { name: "Lainnya" })).toBeVisible();
     const revokeTiming = await page.evaluate(async () => {
       let revokedSync = false;
       let revokedAsync = false;
@@ -578,12 +592,10 @@ test.describe("Planning localStorage harness", () => {
         else revokedAsync = true;
         return origRevoke(url);
       };
-      const summary = document.querySelector<HTMLElement>(
-        "details.planning-options > summary",
-      )!;
-      summary.click();
       const btn = Array.from(
-        document.querySelectorAll<HTMLButtonElement>("details.planning-options button"),
+        document.querySelectorAll<HTMLButtonElement>(
+          '#planning-flow-menu [role="menuitem"]',
+        ),
       ).find((b) => b.textContent?.includes("Ekspor JSON"))!;
       btn.click();
       await new Promise((r) => setTimeout(r, 30));
@@ -594,5 +606,563 @@ test.describe("Planning localStorage harness", () => {
     });
     expect(revokeTiming.revokedSync).toBe(false);
     expect(revokeTiming.revokedAsync).toBe(true);
+  });
+
+  test("five permanent tabs with keyboard nav, default tab, compact header, scenario control, and save pill", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await clearLocalAlur(page);
+
+    // Seed a filled May wedding plan (28 weeks, 167 days from 2026-12-06)
+    await page.getByRole("button", { name: "Buat alur" }).first().click();
+    const wedDialog = page.getByRole("dialog");
+    await wedDialog.locator("select").nth(0).selectOption("planning");
+    await wedDialog.locator("select").nth(1).selectOption("wedding");
+    await wedDialog.getByRole("button", { name: "22 Mei 2027" }).click();
+    await wedDialog.getByRole("button", { name: /Buat/ }).click();
+    await expect(
+      page.getByRole("heading", { name: "Menuju Pernikahan" }),
+    ).toBeVisible();
+
+    // 1. Five permanent tabs in exact order; filled plan defaults to Ringkasan
+    const tablist = page.getByRole("tablist", { name: "Tampilan rencana" });
+    const tabs = tablist.getByRole("tab");
+    await expect(tabs).toHaveText([
+      "Ringkasan",
+      "Susun",
+      "Mingguan",
+      "Timeline",
+      "Peta",
+    ]);
+    await expect(
+      tablist.getByRole("tab", { name: "Ringkasan" }),
+    ).toHaveAttribute("aria-selected", "true");
+    // Main landmark is preserved alongside role="tabpanel" inside it
+    const mainLandmark = page.getByRole("main");
+    await expect(mainLandmark).toBeVisible();
+    await expect(
+      mainLandmark.getByRole("tabpanel", { name: "Ringkasan" }),
+    ).toBeVisible();
+
+    // 2. Full keyboard navigation: ArrowRight, ArrowLeft, End, Home + wrap
+    const ringkasanTab = tablist.getByRole("tab", { name: "Ringkasan" });
+    await ringkasanTab.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(tablist.getByRole("tab", { name: "Susun" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(tablist.getByRole("tab", { name: "Susun" })).toBeFocused();
+
+    await page.keyboard.press("End");
+    await expect(tablist.getByRole("tab", { name: "Peta" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(tablist.getByRole("tab", { name: "Peta" })).toBeFocused();
+    // Save pill and full header stay visible on Peta with a roomy canvas
+    await expect(page.locator(".planning-save-pill")).toBeVisible();
+    await expect(page.locator(".planning-save-pill")).toContainText(
+      "Tersimpan",
+    );
+    await expect(page.locator(".planning-purpose")).toBeVisible();
+    await expect(page.locator(".planning-target-btn")).toBeVisible();
+    await expect(page.getByRole("group", { name: "Skenario" })).toBeVisible();
+    await expect(page.locator(".planning-counts")).toBeVisible();
+    await expect(page.locator(".planning-progress")).toBeVisible();
+    const petaBox = await page.locator(".map-viewport").boundingBox();
+    expect(petaBox).not.toBeNull();
+    expect(petaBox!.height).toBeGreaterThanOrEqual(450);
+
+    // Wrap right from Peta -> Ringkasan
+    await page.keyboard.press("ArrowRight");
+    await expect(ringkasanTab).toHaveAttribute("aria-selected", "true");
+    await expect(ringkasanTab).toBeFocused();
+
+    // Wrap left from Ringkasan -> Peta, then Home -> Ringkasan
+    await page.keyboard.press("ArrowLeft");
+    await expect(tablist.getByRole("tab", { name: "Peta" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await page.keyboard.press("Home");
+    await expect(ringkasanTab).toHaveAttribute("aria-selected", "true");
+
+    // 3. Compact header data: target button + countdown, counts, progress, scenario control
+    const targetBtn = page.locator(".planning-target-btn");
+    await expect(targetBtn).toContainText("Tanggal pernikahan");
+    await expect(targetBtn).toContainText("22 Mei 2027");
+    await expect(targetBtn).toContainText("167 hari lagi");
+    await expect(targetBtn).toContainText("23 minggu");
+
+    await expect(page.locator(".planning-counts")).toContainText(
+      /4 milestone · \d+ minggu · 31 tugas/,
+    );
+    await expect(page.locator(".planning-progress")).toContainText("0%");
+    await expect(page.locator(".planning-progress")).toContainText("0/31 tugas");
+    await expect(
+      page.getByRole("progressbar", { name: "Progres keseluruhan rencana" }),
+    ).toBeVisible();
+
+    const scenarioGroup = page.getByRole("group", { name: "Skenario" });
+    await expect(
+      scenarioGroup.getByRole("button", { name: "Maret" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    await expect(
+      scenarioGroup.getByRole("button", { name: "Mei" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      scenarioGroup.getByRole("button", { name: "Tanggal lain…" }),
+    ).toHaveAttribute("aria-pressed", "false");
+
+    // Clicking the already-active scenario gives feedback instead of silent no-op
+    await scenarioGroup.getByRole("button", { name: "Mei" }).click();
+    await expect(page.getByText("Skenario ini sudah aktif.")).toBeVisible();
+
+    // Custom date via Tanggal lain… marks custom button active
+    await scenarioGroup.getByRole("button", { name: "Tanggal lain…" }).click();
+    const targetDialog = page.getByRole("dialog");
+    await targetDialog
+      .getByLabel("Tanggal target", { exact: true })
+      .fill("2027-10-16");
+    await targetDialog.getByRole("button", { name: "Simpan target" }).click();
+    await expect(targetDialog).toBeHidden();
+    await expect(
+      scenarioGroup.getByRole("button", { name: "Lain: 16 Okt" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      scenarioGroup.getByRole("button", { name: "Mei" }),
+    ).toHaveAttribute("aria-pressed", "false");
+
+    // 4. Desktop topbar shows Ubah alur; Lainnya hides NONE of the five views
+    await expect(
+      page.locator(".planning-topbar").getByRole("button", { name: "Ubah alur" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    const desktopMenu = page.getByRole("menu", { name: "Lainnya" });
+    await expect(desktopMenu).toBeVisible();
+    for (const viewLabel of [
+      "Ringkasan",
+      "Susun",
+      "Mingguan",
+      "Timeline",
+      "Peta",
+    ]) {
+      await expect(
+        desktopMenu.getByRole("menuitem", { name: viewLabel }),
+      ).toHaveCount(0);
+    }
+    await expect(
+      desktopMenu.getByRole("menuitem", { name: "Ubah alur" }),
+    ).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(desktopMenu).toBeHidden();
+    await expect(page.getByRole("button", { name: "Lainnya" })).toBeFocused();
+
+    // Moving focus out of Lainnya via Tab closes the menu
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    await expect(desktopMenu).toBeVisible();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(desktopMenu).toBeHidden();
+
+    // 5. Save pill shows honest memory-only state pointing to Ekspor JSON (no dead-end retry) and matches footer
+    await page.evaluate(() => {
+      const orig = Storage.prototype.setItem;
+      (window as unknown as { __origSetItem?: typeof orig }).__origSetItem =
+        orig;
+      Storage.prototype.setItem = function () {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      };
+    });
+    await page
+      .locator(".planning-next-tasks input[type='checkbox']")
+      .first()
+      .click();
+    const savePill = page.locator(".planning-save-pill");
+    await expect(savePill).toHaveAttribute("data-state", "memory");
+    await expect(savePill).toContainText("Hanya di sesi ini");
+    await expect(savePill.getByRole("button", { name: "Coba lagi" })).toHaveCount(
+      0,
+    );
+    const exportPillBtn = savePill.getByRole("button", { name: "Ekspor JSON" });
+    await expect(exportPillBtn).toBeVisible();
+    const exportBox = await exportPillBtn.boundingBox();
+    expect(exportBox).not.toBeNull();
+    expect(exportBox!.height).toBeGreaterThanOrEqual(44);
+    await expect(page.locator(".planning-save-status")).toContainText(
+      "Hanya tersimpan di sesi ini",
+    );
+
+    // Restore storage; next edit persists cleanly and pill + footer both return to saved
+    await page.evaluate(() => {
+      const orig = (
+        window as unknown as { __origSetItem?: typeof Storage.prototype.setItem }
+      ).__origSetItem;
+      if (orig) Storage.prototype.setItem = orig;
+    });
+    await page
+      .locator(".planning-next-tasks input[type='checkbox']")
+      .first()
+      .click();
+    await expect(savePill).toHaveAttribute("data-state", "saved");
+    await expect(savePill).toContainText("Tersimpan");
+    await expect(page.locator(".planning-save-status")).toContainText(
+      "Disimpan di perangkat ini",
+    );
+
+    // 6. Empty plan opens on Susun with Target selesai and 0 counts
+    await page.getByRole("button", { name: "Kembali ke semua alur" }).click();
+    await page.getByRole("button", { name: "Buat alur" }).first().click();
+    const blankDialog = page.getByRole("dialog");
+    await blankDialog.locator("select").nth(0).selectOption("planning");
+    await blankDialog.getByLabel("Nama alur").fill("Rencana Kosong");
+    await blankDialog
+      .getByLabel("Tanggal target (wajib)", { exact: true })
+      .fill("2027-04-30");
+    await blankDialog.getByRole("button", { name: "Buat alur" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Rencana Kosong" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("tab", { name: "Susun" }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".planning-target-btn")).toContainText(
+      "Target selesai",
+    );
+    await expect(page.locator(".planning-counts")).toContainText(
+      "0 milestone · 0 minggu · 0 tugas",
+    );
+    await expect(page.getByRole("group", { name: "Skenario" })).toHaveCount(0);
+  });
+
+  test("mobile 390px: scrollable tab strip, Ubah alur in Lainnya, 44px targets, and zero horizontal overflow", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await clearLocalAlur(page);
+
+    await page.getByRole("button", { name: "Buat alur" }).first().click();
+    const wedDialog = page.getByRole("dialog");
+    await wedDialog.locator("select").nth(0).selectOption("planning");
+    await wedDialog.locator("select").nth(1).selectOption("wedding");
+    await wedDialog.getByRole("button", { name: "22 Mei 2027" }).click();
+    await wedDialog.getByRole("button", { name: /Buat/ }).click();
+    await expect(
+      page.getByRole("heading", { name: "Menuju Pernikahan" }),
+    ).toBeVisible();
+
+    // No horizontal page overflow at 390px
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+
+    // Mobile tab strip overflows internally, shows right fade, and scrolls active tab into view
+    const scrollInfo = await page.evaluate(() => {
+      const el = document.querySelector<HTMLElement>(".planning-tabs-scroll")!;
+      return {
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+        fade: el.dataset.fade,
+      };
+    });
+    expect(scrollInfo.scrollWidth).toBeGreaterThan(scrollInfo.clientWidth);
+    expect(scrollInfo.fade).toBe("right");
+
+    // Pressing End jumps to Peta, scrolls the tab strip, and keeps the full header visible
+    const ringkasanTab = page.getByRole("tab", { name: "Ringkasan" });
+    await ringkasanTab.focus();
+    await page.keyboard.press("End");
+    const petaTab = page.getByRole("tab", { name: "Peta" });
+    await expect(petaTab).toHaveAttribute("aria-selected", "true");
+    await expect(petaTab).toBeInViewport();
+    const afterScroll = await page.evaluate(() => {
+      const el = document.querySelector<HTMLElement>(".planning-tabs-scroll")!;
+      return { scrollLeft: el.scrollLeft, fade: el.dataset.fade };
+    });
+    expect(afterScroll.scrollLeft).toBeGreaterThan(0);
+    expect(afterScroll.fade).toBe("left");
+    await expect(page.locator(".planning-purpose")).toBeVisible();
+    await expect(page.locator(".planning-target-btn")).toBeVisible();
+    await expect(page.getByRole("group", { name: "Skenario" })).toBeVisible();
+    await expect(page.locator(".planning-counts")).toBeVisible();
+    await expect(page.locator(".planning-progress")).toBeVisible();
+    const mobilePetaBox = await page.locator(".map-viewport").boundingBox();
+    expect(mobilePetaBox).not.toBeNull();
+    expect(mobilePetaBox!.height).toBeGreaterThanOrEqual(450);
+
+    // Switching tabs after scrolling deep down resets scroll to the top of the tab content
+    await page.getByRole("tab", { name: "Mingguan" }).click();
+    const tabBarTop = await page.evaluate(() => {
+      const header = document.querySelector<HTMLElement>(
+        ".planning-page-header",
+      )!;
+      return Math.round(header.getBoundingClientRect().bottom + window.scrollY);
+    });
+    await page.evaluate(() => window.scrollTo(0, 1400));
+    const scrolledY = await page.evaluate(() => window.scrollY);
+    expect(scrolledY).toBeGreaterThan(tabBarTop + 200);
+    await page.getByRole("tab", { name: "Susun" }).click();
+    const resetY = await page.evaluate(() => window.scrollY);
+    expect(resetY).toBeLessThanOrEqual(tabBarTop + 2);
+
+    // Return to Ringkasan and verify tab strip scrolls back to scrollLeft 0 with right-only fade
+    await page.getByRole("tab", { name: "Ringkasan" }).click();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const resetTabScroll = await page.evaluate(() => {
+      const el = document.querySelector<HTMLElement>(".planning-tabs-scroll")!;
+      return { scrollLeft: el.scrollLeft, fade: el.dataset.fade };
+    });
+    expect(resetTabScroll.scrollLeft).toBe(0);
+    expect(resetTabScroll.fade).toBe("right");
+    await expect(
+      page
+        .locator(".planning-topbar")
+        .getByRole("button", { name: "Ubah alur" }),
+    ).toBeHidden();
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    const mobileMenu = page.getByRole("menu", { name: "Lainnya" });
+    await expect(
+      mobileMenu.getByRole("menuitem", { name: "Ubah alur" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // Touch targets >= 44px for all header/topbar/tab buttons
+    const tooSmall = await page.evaluate(() => {
+      const selectors = [
+        ".planning-topbar button",
+        ".planning-page-header button",
+        ".planning-tabs button",
+      ];
+      const bad: { label: string; height: number }[] = [];
+      for (const sel of selectors) {
+        for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 && rect.height === 0) continue;
+          if (rect.height < 43.5) {
+            bad.push({
+              label: el.textContent?.trim() || el.getAttribute("aria-label") || sel,
+              height: rect.height,
+            });
+          }
+        }
+      }
+      return bad;
+    });
+    expect(tooSmall).toEqual([]);
+
+    // Even in memory-only save pill state, no horizontal page overflow at 390px
+    await page.evaluate(() => {
+      Storage.prototype.setItem = function () {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      };
+    });
+    await page.locator(".planning-next-tasks input[type='checkbox']").first().click();
+    await expect(page.locator(".planning-save-pill")).toHaveAttribute(
+      "data-state",
+      "memory",
+    );
+    const memoryOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(memoryOverflow).toBeLessThanOrEqual(0);
+
+    // Short viewport (740x360) must not jump vertically on initial mount
+    const currentUrl = page.url();
+    await page.setViewportSize({ width: 740, height: 360 });
+    await page.goto(currentUrl, { waitUntil: "networkidle" });
+    await expect(
+      page.getByRole("heading", { name: "Menuju Pernikahan" }),
+    ).toBeVisible();
+    const mountScrollY = await page.evaluate(() => window.scrollY);
+    expect(mountScrollY).toBe(0);
+  });
+
+  test("Lainnya menu actions (Ekspor JSON, Hapus alur, mobile Ubah alur) work on click and close on Tab out", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await clearLocalAlur(page);
+
+    await page.getByRole("button", { name: "Buat alur" }).first().click();
+    const wedDialog = page.getByRole("dialog");
+    await wedDialog.locator("select").nth(0).selectOption("planning");
+    await wedDialog.locator("select").nth(1).selectOption("wedding");
+    await wedDialog.getByRole("button", { name: "22 Mei 2027" }).click();
+    await wedDialog.getByRole("button", { name: /Buat/ }).click();
+    await expect(
+      page.getByRole("heading", { name: "Menuju Pernikahan" }),
+    ).toBeVisible();
+
+    // Stub anchor.click so Ekspor JSON downloads are observable without file picker prompts
+    await page.evaluate(() => {
+      const w = window as unknown as { __exportDownloads?: string[] };
+      w.__exportDownloads = [];
+      const origClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        if (this.download) {
+          w.__exportDownloads!.push(this.download);
+          return;
+        }
+        return origClick.call(this);
+      };
+    });
+
+    // Desktop 1440px: click Ekspor JSON via real pointer click
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    const menu = page.getByRole("menu", { name: "Lainnya" });
+    await expect(menu).toBeVisible();
+    await menu.getByRole("menuitem", { name: "Ekspor JSON" }).click();
+    await expect(menu).toBeHidden();
+    const desktopExports = await page.evaluate(
+      () => (window as unknown as { __exportDownloads?: string[] }).__exportDownloads ?? [],
+    );
+    expect(desktopExports).toHaveLength(1);
+
+    // Desktop 1440px: click Hapus alur opens confirmation dialog
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    await expect(menu).toBeVisible();
+    await menu.getByRole("menuitem", { name: "Hapus alur" }).click();
+    const deleteDialog = page.getByRole("dialog");
+    await expect(
+      deleteDialog.getByRole("heading", { name: "Hapus alur ini?" }),
+    ).toBeVisible();
+    await deleteDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(deleteDialog).toBeHidden();
+
+    // Tab out closes Lainnya cleanly
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(menu).toBeHidden();
+
+    // Mobile 390px: Ubah alur, Ekspor JSON, and Hapus alur all act when clicked
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    await expect(menu).toBeVisible();
+    await menu.getByRole("menuitem", { name: "Ubah alur" }).click();
+    const editFlowDialog = page.getByRole("dialog");
+    await expect(
+      editFlowDialog.getByRole("heading", { name: "Ubah alur" }),
+    ).toBeVisible();
+    await editFlowDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(editFlowDialog).toBeHidden();
+
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    await menu.getByRole("menuitem", { name: "Ekspor JSON" }).click();
+    const mobileExports = await page.evaluate(
+      () => (window as unknown as { __exportDownloads?: string[] }).__exportDownloads ?? [],
+    );
+    expect(mobileExports).toHaveLength(2);
+
+    await page.getByRole("button", { name: "Lainnya" }).click();
+    await menu.getByRole("menuitem", { name: "Hapus alur" }).click();
+    await expect(
+      page.getByRole("dialog").getByRole("heading", { name: "Hapus alur ini?" }),
+    ).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "Batal" }).click();
+  });
+
+  test("Convex retry wiring: error pill + footer, retry against latest remote plan, cancel clears retry, stale snapshot refused", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/dev/planning-harness", { waitUntil: "networkidle" });
+    await expect(
+      page.getByRole("heading", { name: "Menuju Pernikahan" }),
+    ).toBeVisible();
+
+    const savePill = page.locator(".planning-save-pill");
+    const saveFooter = page.locator(".planning-save-status");
+    await expect(savePill).toHaveAttribute("data-state", "saved");
+    await expect(saveFooter).toContainText("Disimpan di cloud");
+
+    // 1. Failing task toggle shows Gagal menyimpan · Coba lagi and matching footer (no contradiction)
+    await page.evaluate(() => window.__planningHarness!.setShouldFail(true));
+    await page
+      .locator(".planning-next-tasks input[type='checkbox']")
+      .first()
+      .click();
+    await expect(savePill).toHaveAttribute("data-state", "error");
+    await expect(savePill).toContainText("Gagal menyimpan");
+    const retryBtn = savePill.getByRole("button", { name: "Coba lagi" });
+    await expect(retryBtn).toBeVisible();
+    const retryBox = await retryBtn.boundingBox();
+    expect(retryBox).not.toBeNull();
+    expect(retryBox!.height).toBeGreaterThanOrEqual(44);
+    await expect(saveFooter).toContainText("Perubahan belum tersimpan");
+    await expect(saveFooter).not.toContainText("Disimpan di cloud");
+
+    // 2. Remote Convex update arrives before retry; Coba lagi replays toggle onto latest plan
+    await page.evaluate(() => {
+      window.__planningHarness!.applyRemoteTaskDone("shared-2");
+      window.__planningHarness!.setShouldFail(false);
+    });
+    await retryBtn.click();
+    await expect(savePill).toHaveAttribute("data-state", "saved");
+    await expect(saveFooter).toContainText("Disimpan di cloud");
+    const planAfterRetry = await page.evaluate(() =>
+      window.__planningHarness!.getPlan(),
+    );
+    expect(
+      planAfterRetry.tasks.find((t) => t.id === "shared-1")?.status,
+    ).toBe("done");
+    expect(
+      planAfterRetry.tasks.find((t) => t.id === "shared-2")?.status,
+    ).toBe("done");
+
+    // 3. Failed target edit cancelled via Batal clears pending retry and never re-applies
+    await page.evaluate(() => window.__planningHarness!.setShouldFail(true));
+    await page.locator(".planning-target-btn").click();
+    const targetDialog = page.getByRole("dialog");
+    await targetDialog
+      .getByLabel("Tanggal target", { exact: true })
+      .fill("2027-10-16");
+    await targetDialog.getByRole("button", { name: "Simpan target" }).click();
+    await expect(
+      targetDialog.getByText(/Perubahan belum tersimpan/i),
+    ).toBeVisible();
+    await expect(savePill).toHaveAttribute("data-state", "error");
+    await targetDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(targetDialog).toBeHidden();
+    await expect(savePill).toHaveAttribute("data-state", "saved");
+    await expect(page.locator(".planning-target-btn")).toContainText(
+      "22 Mei 2027",
+    );
+
+    // 4. Stale snapshot retry from PlanningEditor refuses to overwrite a newer remote update
+    await page.getByRole("tab", { name: "Susun" }).click();
+    const savesBefore = await page.evaluate(
+      () => window.__planningHarness!.getSavedPlans().length,
+    );
+    await page.getByRole("button", { name: "Ubah milestone" }).first().click();
+    const msDialog = page.getByRole("dialog");
+    await msDialog.getByLabel("Nama milestone").fill("Persiapan awal revisi");
+    await msDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(savePill).toHaveAttribute("data-state", "error");
+    await msDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(msDialog).toBeHidden();
+
+    await page.evaluate(() => {
+      window.__planningHarness!.applyRemoteTaskDone("shared-3");
+      window.__planningHarness!.setShouldFail(false);
+    });
+    await savePill.getByRole("button", { name: "Coba lagi" }).click();
+    await expect(
+      page.getByText(/Rencana sudah diperbarui di tempat lain/i),
+    ).toBeVisible();
+    await expect(savePill).toHaveAttribute("data-state", "saved");
+    const afterRefusal = await page.evaluate(() => ({
+      saveCount: window.__planningHarness!.getSavedPlans().length,
+      shared3Status: window.__planningHarness!
+        .getPlan()
+        .tasks.find((t) => t.id === "shared-3")?.status,
+      m1Name: window.__planningHarness!.getPlan().milestones[0]?.name,
+    }));
+    expect(afterRefusal.saveCount).toBe(savesBefore);
+    expect(afterRefusal.shared3Status).toBe("done");
+    expect(afterRefusal.m1Name).toBe("Persiapan awal");
   });
 });

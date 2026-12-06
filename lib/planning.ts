@@ -1,6 +1,13 @@
 import type { Stage } from "./types";
 
 export type ScenarioId = "march" | "may";
+export type PlanningTab =
+  | "dashboard"
+  | "susun"
+  | "mingguan"
+  | "timeline"
+  | "peta";
+export type SavePillState = "saved" | "saving" | "error" | "memory";
 export type TaskStatus = "todo" | "in_progress" | "done";
 export type Priority = "P0" | "P1";
 export interface TaskDates {
@@ -50,6 +57,78 @@ export function todayDate(): string {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
+
+export function msUntilNextLocalMidnight(now: Date = new Date()): number {
+  const nextMidnight = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+    0,
+    0,
+    0,
+    50,
+  );
+  return Math.max(1_000, nextMidnight.getTime() - now.getTime());
+}
+
+/**
+ * Subscribe to local calendar day rollovers via a local-midnight timeout plus
+ * focus/visibility sync (for slept machines), returning a cleanup function that
+ * cancels the timer and removes all listeners.
+ */
+export function subscribeTodayDate(
+  onChange: (today: string) => void,
+): () => void {
+  let current = todayDate();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
+
+  const sync = () => {
+    const next = todayDate();
+    if (next !== current) {
+      current = next;
+      onChange(next);
+    }
+  };
+
+  const schedule = () => {
+    if (disposed) return;
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      sync();
+      schedule();
+    }, msUntilNextLocalMidnight());
+  };
+
+  const onVisibility = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      sync();
+    }
+  };
+
+  schedule();
+  if (typeof window !== "undefined") {
+    window.addEventListener("focus", sync);
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibility);
+  }
+
+  return () => {
+    disposed = true;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("focus", sync);
+    }
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibility);
+    }
+  };
+}
 export function isCalendarDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
     return false;
@@ -64,6 +143,13 @@ export function formatDate(date: string): string {
     day: "numeric",
     month: "short",
     year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${date}T00:00:00Z`));
+}
+export function formatShortDate(date: string): string {
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "short",
     timeZone: "UTC",
   }).format(new Date(`${date}T00:00:00Z`));
 }
@@ -512,6 +598,159 @@ export function parseMilestoneLink(
   }
   if (!candidate) return null;
   return plan.milestones.some((m) => m.id === candidate) ? candidate : null;
+}
+
+export function defaultPlanningTab(
+  plan: PlanningData,
+  linkedMilestoneId?: string | null,
+): PlanningTab {
+  if (
+    linkedMilestoneId &&
+    plan.milestones.some((m) => m.id === linkedMilestoneId)
+  ) {
+    return "susun";
+  }
+  return plan.milestones.length > 0 ? "dashboard" : "susun";
+}
+
+export interface TargetCountdown {
+  days: number;
+  weeks: number;
+  label: string;
+  sublabel: string;
+  overdue: boolean;
+}
+
+export function targetCountdown(
+  targetDate: string,
+  referenceDate: string = todayDate(),
+): TargetCountdown {
+  const days = dayNumber(targetDate) - dayNumber(referenceDate);
+  if (days > 0) {
+    const weeks = Math.floor(days / 7);
+    return {
+      days,
+      weeks,
+      label: `${days} hari lagi`,
+      sublabel: weeks > 0 ? `${weeks} minggu` : "",
+      overdue: false,
+    };
+  }
+  if (days === 0) {
+    return {
+      days: 0,
+      weeks: 0,
+      label: "Hari ini",
+      sublabel: "",
+      overdue: false,
+    };
+  }
+  const past = Math.abs(days);
+  return {
+    days,
+    weeks: Math.floor(past / 7),
+    label: `${past} hari lalu`,
+    sublabel: "",
+    overdue: true,
+  };
+}
+
+export interface PlanningCounts {
+  milestones: number;
+  weeks: number;
+  tasks: number;
+  done: number;
+  percent: number;
+}
+
+export function planningCounts(plan: PlanningData): PlanningCounts {
+  const stats = progress(plan.tasks);
+  return {
+    milestones: plan.milestones.length,
+    weeks: weeklyPlan(plan).length,
+    tasks: stats.total,
+    done: stats.done,
+    percent: stats.percent,
+  };
+}
+
+export function resolveSavePillState(input: {
+  busy: boolean;
+  saveFailed: boolean;
+  storageStatus: "persisted" | "memory";
+}): SavePillState {
+  if (input.busy) return "saving";
+  if (input.saveFailed) return "error";
+  if (input.storageStatus === "memory") return "memory";
+  return "saved";
+}
+
+export function saveFooterStatus(input: {
+  pillState: SavePillState;
+  isRealtime: boolean;
+}): { text: string; showCheck: boolean } {
+  if (input.pillState === "saving") {
+    return { text: "Menyimpan perubahan…", showCheck: false };
+  }
+  if (input.pillState === "error") {
+    return {
+      text: "Perubahan belum tersimpan. Periksa koneksi lalu coba lagi.",
+      showCheck: false,
+    };
+  }
+  if (input.pillState === "memory") {
+    return {
+      text: "Hanya tersimpan di sesi ini. Ekspor JSON untuk menyimpan salinan.",
+      showCheck: false,
+    };
+  }
+  return {
+    text: input.isRealtime ? "Disimpan di cloud" : "Disimpan di perangkat ini",
+    showCheck: true,
+  };
+}
+
+export function applyTargetDateChange(
+  plan: PlanningData,
+  targetDate: string,
+  matchedScenarioId: ScenarioId | undefined,
+): PlanningData {
+  const next: PlanningData = { ...plan, targetDate };
+  if (matchedScenarioId) next.scenarioId = matchedScenarioId;
+  else delete next.scenarioId;
+  return next;
+}
+
+export type PendingSaveRetry =
+  | {
+      kind: "transform";
+      source: "inline" | "target-modal" | "scenario-modal";
+      apply: (current: PlanningData) => PlanningData;
+    }
+  | {
+      kind: "snapshot";
+      source: "inline" | "target-modal" | "scenario-modal";
+      basePlan: PlanningData;
+      nextPlan: PlanningData;
+    };
+
+/**
+ * Resolve a pending failed save against the latest `currentPlan`:
+ * - Transforms replay the user's edit onto `currentPlan` so newer remote edits are preserved.
+ * - Full-plan snapshots retry only if `currentPlan` still matches `basePlan`; otherwise
+ *   return `null` instead of overwriting newer remote data.
+ */
+export function resolveRetryPlan(
+  currentPlan: PlanningData,
+  pending: PendingSaveRetry,
+): PlanningData | null {
+  if (pending.kind === "transform") {
+    return pending.apply(currentPlan);
+  }
+  if (JSON.stringify(currentPlan) !== JSON.stringify(pending.basePlan)) {
+    return null;
+  }
+  return pending.nextPlan;
 }
 
 export function planningStages(plan: PlanningData): Stage[] {

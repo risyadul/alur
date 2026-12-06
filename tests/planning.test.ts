@@ -1,27 +1,38 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { computeMapLayout, MAP, stageKey } from "../lib/map-layout";
 import {
   addDays,
+  applyTargetDateChange,
   blockedBy,
   canApproveMilestone,
+  defaultPlanningTab,
   formatDateRange,
+  formatShortDate,
   isCalendarDate,
   isPlanningData,
   milestoneProgress,
   milestoneStatus,
+  msUntilNextLocalMidnight,
   parseMilestoneLink,
+  planningCounts,
   planningStages,
   progress,
   reconcileMilestoneApprovals,
   removeMilestone,
   removeTask,
+  resolveRetryPlan,
+  resolveSavePillState,
+  saveFooterStatus,
   setTaskStatus,
+  subscribeTodayDate,
+  targetCountdown,
   toggleTaskCompletion,
   validatePlanning,
   weeklyPlan,
   type TaskStatus,
 } from "../lib/planning";
 import {
+  activeScenarioSelection,
   computeScheduleDiff,
   createBlankPlanning,
   createWeddingPlanning,
@@ -502,5 +513,261 @@ describe("planning integrity", () => {
     ).toBe(false);
     plan.tasks[0].scenarioDates!.may.dueDate = "2027-02-30";
     expect(isPlanningData(plan)).toBe(false);
+  });
+});
+
+describe("planning header and navigation helpers", () => {
+  it("chooses Ringkasan for plans with milestones, Susun for empty plans or deep links", () => {
+    const filled = createWeddingPlanning("may");
+    const empty = createBlankPlanning("2027-06-15");
+
+    expect(defaultPlanningTab(filled)).toBe("dashboard");
+    expect(defaultPlanningTab(filled, null)).toBe("dashboard");
+    expect(defaultPlanningTab(filled, "missing")).toBe("dashboard");
+    expect(defaultPlanningTab(filled, "M2")).toBe("susun");
+    expect(defaultPlanningTab(empty)).toBe("susun");
+  });
+
+  it("computes target countdown labels for future, near, same-day, and past dates", () => {
+    expect(targetCountdown("2027-05-22", "2026-12-06")).toEqual({
+      days: 167,
+      weeks: 23,
+      label: "167 hari lagi",
+      sublabel: "23 minggu",
+      overdue: false,
+    });
+    expect(targetCountdown("2026-12-10", "2026-12-06")).toEqual({
+      days: 4,
+      weeks: 0,
+      label: "4 hari lagi",
+      sublabel: "",
+      overdue: false,
+    });
+    expect(targetCountdown("2026-12-06", "2026-12-06")).toEqual({
+      days: 0,
+      weeks: 0,
+      label: "Hari ini",
+      sublabel: "",
+      overdue: false,
+    });
+    expect(targetCountdown("2026-12-01", "2026-12-06")).toEqual({
+      days: -5,
+      weeks: 0,
+      label: "5 hari lalu",
+      sublabel: "",
+      overdue: true,
+    });
+  });
+
+  it("computes header counts and progress for filled and empty plans", () => {
+    const may = createWeddingPlanning("may");
+    expect(planningCounts(may)).toEqual({
+      milestones: 4,
+      weeks: 28,
+      tasks: 31,
+      done: 0,
+      percent: 0,
+    });
+
+    const threeDone = may.tasks
+      .slice(0, 3)
+      .reduce((acc, task) => setTaskStatus(acc, task.id, "done"), may);
+    expect(planningCounts(threeDone)).toEqual({
+      milestones: 4,
+      weeks: 28,
+      tasks: 31,
+      done: 3,
+      percent: 10,
+    });
+
+    const empty = createBlankPlanning("2027-06-15");
+    expect(planningCounts(empty)).toEqual({
+      milestones: 0,
+      weeks: 0,
+      tasks: 0,
+      done: 0,
+      percent: 0,
+    });
+  });
+
+  it("identifies active scenario selection and formats compact custom dates", () => {
+    const march = createWeddingPlanning("march");
+    const may = createWeddingPlanning("may");
+    const custom = createWeddingPlanningForDate("2027-10-16", "2026-12-06");
+    const blank = createBlankPlanning("2027-05-22");
+
+    expect(activeScenarioSelection(march)).toBe("march");
+    expect(activeScenarioSelection(may)).toBe("may");
+    expect(activeScenarioSelection(custom)).toBe("custom");
+    expect(activeScenarioSelection(blank)).toBeNull();
+    expect(formatShortDate("2027-10-16")).toBe("16 Okt");
+    expect(formatShortDate("2027-05-22")).toBe("22 Mei");
+  });
+
+  it("resolves save pill and footer status consistently across saving, error, memory, and saved", () => {
+    expect(
+      resolveSavePillState({
+        busy: true,
+        saveFailed: true,
+        storageStatus: "memory",
+      }),
+    ).toBe("saving");
+    expect(
+      resolveSavePillState({
+        busy: false,
+        saveFailed: true,
+        storageStatus: "persisted",
+      }),
+    ).toBe("error");
+    expect(
+      resolveSavePillState({
+        busy: false,
+        saveFailed: false,
+        storageStatus: "memory",
+      }),
+    ).toBe("memory");
+    expect(
+      resolveSavePillState({
+        busy: false,
+        saveFailed: false,
+        storageStatus: "persisted",
+      }),
+    ).toBe("saved");
+
+    expect(saveFooterStatus({ pillState: "saving", isRealtime: true })).toEqual(
+      { text: "Menyimpan perubahan…", showCheck: false },
+    );
+    expect(saveFooterStatus({ pillState: "error", isRealtime: true })).toEqual({
+      text: "Perubahan belum tersimpan. Periksa koneksi lalu coba lagi.",
+      showCheck: false,
+    });
+    expect(
+      saveFooterStatus({ pillState: "memory", isRealtime: false }),
+    ).toEqual({
+      text: "Hanya tersimpan di sesi ini. Ekspor JSON untuk menyimpan salinan.",
+      showCheck: false,
+    });
+    expect(saveFooterStatus({ pillState: "saved", isRealtime: true })).toEqual({
+      text: "Disimpan di cloud",
+      showCheck: true,
+    });
+    expect(saveFooterStatus({ pillState: "saved", isRealtime: false })).toEqual(
+      { text: "Disimpan di perangkat ini", showCheck: true },
+    );
+  });
+
+  it("retries pending transforms against newer remote plans and refuses stale snapshots", () => {
+    const base = createWeddingPlanning("may");
+    const taskA = base.tasks[0].id;
+    const taskB = base.tasks[1].id;
+    const prevMap = new Map<string, TaskStatus>();
+
+    // Transform retry replays user edit onto a newer remote plan without losing remote edits
+    const remoteUpdated = setTaskStatus(base, taskB, "done");
+    const retried = resolveRetryPlan(remoteUpdated, {
+      kind: "transform",
+      source: "inline",
+      apply: (current) => toggleTaskCompletion(current, taskA, true, prevMap),
+    });
+    expect(retried).not.toBeNull();
+    expect(retried!.tasks.find((t) => t.id === taskA)?.status).toBe("done");
+    expect(retried!.tasks.find((t) => t.id === taskB)?.status).toBe("done");
+
+    // Snapshot retry succeeds when plan has not changed remotely
+    const localEdit = applyTargetDateChange(base, "2027-10-16", undefined);
+    const sameBaseRetry = resolveRetryPlan(base, {
+      kind: "snapshot",
+      source: "inline",
+      basePlan: base,
+      nextPlan: localEdit,
+    });
+    expect(sameBaseRetry?.targetDate).toBe("2027-10-16");
+
+    // Snapshot retry refuses to overwrite a newer remote plan
+    const staleRetry = resolveRetryPlan(remoteUpdated, {
+      kind: "snapshot",
+      source: "inline",
+      basePlan: base,
+      nextPlan: localEdit,
+    });
+    expect(staleRetry).toBeNull();
+  });
+
+  describe("midnight date sync", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    it("refreshes today at local midnight, reschedules, and cleans up timer and listeners on unmount", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(2026, 11, 6, 23, 59, 50, 0));
+
+      const winListeners = new Map<string, Set<() => void>>();
+      const docListeners = new Map<string, Set<() => void>>();
+      const mockWindow = {
+        addEventListener: vi.fn((type: string, fn: () => void) => {
+          if (!winListeners.has(type)) winListeners.set(type, new Set());
+          winListeners.get(type)!.add(fn);
+        }),
+        removeEventListener: vi.fn((type: string, fn: () => void) => {
+          winListeners.get(type)?.delete(fn);
+        }),
+      };
+      const mockDocument = {
+        visibilityState: "visible",
+        addEventListener: vi.fn((type: string, fn: () => void) => {
+          if (!docListeners.has(type)) docListeners.set(type, new Set());
+          docListeners.get(type)!.add(fn);
+        }),
+        removeEventListener: vi.fn((type: string, fn: () => void) => {
+          docListeners.get(type)?.delete(fn);
+        }),
+      };
+      vi.stubGlobal("window", mockWindow);
+      vi.stubGlobal("document", mockDocument);
+
+      expect(msUntilNextLocalMidnight(new Date(2026, 11, 6, 23, 59, 50, 0))).toBe(
+        10_050,
+      );
+
+      const updates: string[] = [];
+      const cleanup = subscribeTodayDate((next) => updates.push(next));
+      expect(vi.getTimerCount()).toBe(1);
+
+      // Before midnight: no update yet
+      vi.advanceTimersByTime(9_000);
+      expect(updates).toEqual([]);
+
+      // Cross midnight to 2026-12-07
+      vi.advanceTimersByTime(1_100);
+      expect(updates).toEqual(["2026-12-07"]);
+      expect(vi.getTimerCount()).toBe(1);
+
+      // Cross next midnight to 2026-12-08
+      vi.advanceTimersByTime(24 * 60 * 60 * 1000 + 100);
+      expect(updates).toEqual(["2026-12-07", "2026-12-08"]);
+
+      // Focus event syncs immediately if clock jumped
+      vi.setSystemTime(new Date(2026, 11, 9, 8, 0, 0, 0));
+      for (const fn of winListeners.get("focus") ?? []) fn();
+      expect(updates).toEqual(["2026-12-07", "2026-12-08", "2026-12-09"]);
+
+      // Cleanup clears timer and removes both event listeners
+      cleanup();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(mockWindow.removeEventListener).toHaveBeenCalledWith(
+        "focus",
+        expect.any(Function),
+      );
+      expect(mockDocument.removeEventListener).toHaveBeenCalledWith(
+        "visibilitychange",
+        expect.any(Function),
+      );
+
+      // Advancing further after cleanup triggers no more updates
+      vi.advanceTimersByTime(48 * 60 * 60 * 1000);
+      expect(updates).toEqual(["2026-12-07", "2026-12-08", "2026-12-09"]);
+    });
   });
 });
