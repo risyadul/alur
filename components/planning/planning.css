@@ -2064,6 +2064,7 @@
 .planning-timeline-scroll {
   max-width: 100%;
   overflow-x: auto;
+  overflow-anchor: none;
   overscroll-behavior-x: contain;
   border: 1px solid var(--color-line);
   border-radius: 10px;

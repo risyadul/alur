@@ -3103,8 +3103,12 @@ test.describe("Planning localStorage harness", () => {
       .click();
     const msEditDialog = page.getByRole("dialog", { name: "Ubah milestone" });
     await expect(msEditDialog).toBeVisible();
-    await msEditDialog.getByRole("button", { name: "Hapus" }).click();
-    await msEditDialog.getByRole("button", { name: "Hapus milestone" }).click();
+    await msEditDialog
+      .getByRole("button", { name: "Hapus", exact: true })
+      .click();
+    await msEditDialog
+      .getByRole("button", { name: "Konfirmasi hapus" })
+      .click();
     await expect(msEditDialog).toBeHidden();
     await page.getByRole("tab", { name: "Mingguan" }).click();
     await expect(page.locator("[data-active-filters]")).toHaveCount(0);
@@ -3341,6 +3345,10 @@ test.describe("Planning localStorage harness", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page
       .locator("[data-timeline-scale]")
+      .getByRole("button", { name: "Bulanan" })
+      .click();
+    await page
+      .locator("[data-timeline-scale]")
       .getByRole("button", { name: "Mingguan" })
       .click();
     const scroller = page.locator("[data-timeline-scroller]");
@@ -3348,10 +3356,10 @@ test.describe("Planning localStorage harness", () => {
       .poll(async () => scroller.evaluate((el) => el.scrollLeft))
       .toBeGreaterThan(0);
     await scroller.evaluate((el) => {
-      el.scrollLeft = 620;
+      el.scrollLeft = 900;
     });
     const beforeFilterScroll = await scroller.evaluate((el) => el.scrollLeft);
-    expect(beforeFilterScroll).toBe(620);
+    expect(beforeFilterScroll).toBe(900);
     await tlFilterBar.getByLabel("Prioritas").selectOption("P0");
     await page.waitForTimeout(150);
     const afterFilterScroll = await scroller.evaluate((el) => el.scrollLeft);

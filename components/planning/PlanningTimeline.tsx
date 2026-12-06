@@ -143,9 +143,9 @@ export function PlanningTimeline({
 
     const autoScrollKey = `${scale}|${axis.from}|${axis.toExclusive}|${axis.todayX}|${axis.laneWidth}`;
     if (lastAutoScrollKeyRef.current === autoScrollKey) return;
-    lastAutoScrollKeyRef.current = autoScrollKey;
 
     const raf = window.requestAnimationFrame(() => {
+      lastAutoScrollKeyRef.current = autoScrollKey;
       const labelWidth =
         parseFloat(
           getComputedStyle(table).getPropertyValue("--timeline-label-width"),
