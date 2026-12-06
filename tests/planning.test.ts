@@ -10,10 +10,13 @@ import {
   defaultMilestoneDateRange,
   defaultPlanningTab,
   dependencyCycleReason,
+  EXISTING_DRAFT_CYCLE_WARNING,
   extractAssigneeNames,
+  formatDate,
   formatDateRange,
   formatShortDate,
   formatTaskDue,
+  hasExistingDraftCycle,
   isCalendarDate,
   isPlanningData,
   isTaskLate,
@@ -1366,6 +1369,38 @@ describe("planning header and navigation helpers", () => {
       };
       expect(dependencyCycleReason(plan, brandNew, "t1")).toBeNull();
       expect(dependencyCycleReason(plan, brandNew, "t3")).toBeNull();
+
+      // If draft's own dependencies are already cyclic (e.g. concurrent remote edge t2 -> t1 while draft t1 holds t2),
+      // do not falsely blame unrelated candidate t4; report existingCycleWarning instead.
+      const cyclicDraft = { ...t1, dependencies: ["t2"] };
+      expect(hasExistingDraftCycle(plan, cyclicDraft)).toBe(true);
+      expect(dependencyCycleReason(plan, cyclicDraft, "t4")).toBeNull();
+      const cyclicGroups = buildDependencyGroups(
+        plan,
+        cyclicDraft,
+        "",
+        "2026-12-06",
+      );
+      expect(cyclicGroups.existingCycleWarning).toBe(
+        EXISTING_DRAFT_CYCLE_WARNING,
+      );
+      const t4Candidate = cyclicGroups.groups
+        .flatMap((g) => g.candidates)
+        .find((c) => c.task.id === "t4");
+      expect(t4Candidate?.disabled).toBe(false);
+      expect(t4Candidate?.cycleReason).toBeNull();
+    });
+
+    it("guards date formatters and taskLateDays against empty or invalid draft dates", () => {
+      expect(formatDate("")).toBe("—");
+      expect(formatDate("not-a-date")).toBe("—");
+      expect(formatShortDate("")).toBe("—");
+      expect(formatDateRange("", "")).toBe("—");
+      expect(formatDateRange("2026-11-09", "")).toBe("9 Nov 2026–—");
+      expect(formatDateRange("", "2026-12-27")).toBe("—–27 Des 2026");
+      expect(
+        taskLateDays({ status: "todo", dueDate: "" }, "2026-12-06"),
+      ).toBe(0);
     });
 
     it("groups dependency candidates by milestone, filters by search, and separates totalCandidates from matchedCount (bug 10)", () => {
@@ -1454,7 +1489,7 @@ describe("planning header and navigation helpers", () => {
       expect(res.groups[1].candidates[0].dueText).toContain("2027");
       expect(res.groups[1].candidates[0].statusLabel).toBe("Belum dimulai");
 
-      // Search filters candidates cleanly
+      // Search filters candidates cleanly (including secondary milestone names for multi-milestone tasks)
       const filtered = buildDependencyGroups(
         plan,
         plan.tasks[1],
@@ -1464,6 +1499,18 @@ describe("planning header and navigation helpers", () => {
       expect(filtered.totalCandidates).toBe(3);
       expect(filtered.matchedCount).toBe(1);
       expect(filtered.groups.map((g) => g.milestoneId)).toEqual(["M2"]);
+
+      const bySecondaryMilestone = buildDependencyGroups(
+        plan,
+        plan.tasks[0],
+        "Persiapan acara",
+        "2026-12-06",
+      );
+      expect(
+        bySecondaryMilestone.groups
+          .flatMap((g) => g.candidates)
+          .map((c) => c.task.id),
+      ).toContain("t2");
 
       const noMatch = buildDependencyGroups(
         plan,

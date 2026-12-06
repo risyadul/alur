@@ -2487,5 +2487,106 @@ test.describe("Planning localStorage harness", () => {
     });
     await hDialog.getByRole("button", { name: "Simpan" }).click();
     await expect(hDialog.getByRole("alert")).toContainText(/Periksa koneksi/i);
+    await hDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(hDialog).toBeHidden();
+
+    // --- Review finding 2: successful sheet save clears stale main connection-error banner ---
+    await page.evaluate(() => {
+      window.__planningHarness!.setShouldFail(true);
+    });
+    await page.locator('[data-task-row] input[type="checkbox"]').first().click();
+    const mainErrorBanner = page.locator(".planning-error");
+    await expect(mainErrorBanner).toBeVisible();
+    await expect(mainErrorBanner).toContainText(/Periksa koneksi/i);
+    await expect(page.locator(".planning-save-pill")).toHaveAttribute(
+      "data-state",
+      "error",
+    );
+
+    await page.evaluate(() => {
+      window.__planningHarness!.setShouldFail(false);
+    });
+    await page.getByRole("button", { name: /Ubah tugas:/ }).first().click();
+    const recoverDialog = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(recoverDialog).toBeVisible();
+    await recoverDialog.getByLabel("Judul tugas").fill("Sepakati target baru");
+    await recoverDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(recoverDialog).toBeHidden();
+    await expect(page.locator(".planning-save-pill")).toHaveAttribute(
+      "data-state",
+      "saved",
+    );
+    await expect(mainErrorBanner).toHaveCount(0);
+
+    // --- Review finding 1 (blocking crash): clearing Mulai/Selesai in milestone sheet & Mulai/Tenggat in task sheet never crashes ---
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    await page
+      .getByRole("button", { name: /Ubah milestone:/ })
+      .first()
+      .click();
+    const msClearDialog = page.getByRole("dialog", { name: "Ubah milestone" });
+    await expect(msClearDialog).toBeVisible();
+    const msStart = msClearDialog.getByLabel("Mulai", { exact: true });
+    const msEnd = msClearDialog.getByLabel("Selesai", { exact: true });
+    const origMsStart = await msStart.inputValue();
+    const origMsEnd = await msEnd.inputValue();
+
+    await msStart.fill("");
+    await expect(msClearDialog).toBeVisible();
+    await expect(msClearDialog).toContainText("Rentang tanggal belum lengkap");
+    await msClearDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(msClearDialog.getByRole("alert")).toContainText(
+      /Tanggal mulai milestone/i,
+    );
+
+    await msStart.fill(origMsStart);
+    await msEnd.fill("");
+    await expect(msClearDialog).toBeVisible();
+    await expect(msClearDialog).toContainText("Rentang tanggal belum lengkap");
+    await msClearDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(msClearDialog.getByRole("alert")).toContainText(
+      /Tanggal mulai milestone/i,
+    );
+
+    // Removing a middle criterion row keeps stable keys and moves focus to the next row
+    await msEnd.fill(origMsEnd);
+    await msClearDialog.getByRole("button", { name: "Tambah kriteria" }).click();
+    await msClearDialog
+      .getByLabel("Kriteria 2", { exact: true })
+      .fill("Kriteria tengah");
+    await msClearDialog.getByRole("button", { name: "Tambah kriteria" }).click();
+    await msClearDialog
+      .getByLabel("Kriteria 3", { exact: true })
+      .fill("Kriteria terakhir");
+    await msClearDialog
+      .getByRole("button", { name: "Hapus kriteria 2" })
+      .click();
+    await expect(
+      msClearDialog.getByLabel("Kriteria 2", { exact: true }),
+    ).toHaveValue("Kriteria terakhir");
+    await expect(
+      msClearDialog.getByLabel("Kriteria 2", { exact: true }),
+    ).toBeFocused();
+    await msClearDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(msClearDialog).toBeHidden();
+
+    // Task sheet: clearing Mulai (optional) and Tenggat (required) never crashes; validation blocks empty Tenggat
+    await page.getByRole("button", { name: /Ubah tugas:/ }).first().click();
+    const taskClearDialog = page.getByRole("dialog", { name: "Ubah tugas" });
+    await expect(taskClearDialog).toBeVisible();
+    const taskStart = taskClearDialog.getByLabel("Mulai", { exact: true });
+    const taskDue = taskClearDialog.getByLabel("Tenggat", { exact: true });
+    await taskStart.fill("");
+    await taskDue.fill("");
+    await expect(taskClearDialog).toBeVisible();
+    await taskClearDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(taskClearDialog.getByRole("alert")).toContainText(
+      /Rentang tanggal tugas tidak valid/i,
+    );
+    await taskClearDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(taskClearDialog).toBeHidden();
+    expect(pageErrors).toEqual([]);
   });
 });
